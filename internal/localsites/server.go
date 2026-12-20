@@ -219,20 +219,10 @@ type launchPage struct{ Title, Message, Destination string }
 //go:embed launchui/browser.html
 var launchHTML string
 
-//go:embed launchui/mark.html
-var pixelMark string
-
-//go:embed launchui/pixel.css
-var pixelStyles string
-
 var launchTemplate = template.Must(template.New("launch").Parse(launchHTML))
 
 func showPage(w http.ResponseWriter, status int, page launchPage) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	_ = launchTemplate.Execute(w, struct {
-		launchPage
-		Styles template.CSS
-		Mark   template.HTML
-	}{page, template.CSS(pixelStyles), template.HTML(pixelMark)})
+	_ = launchTemplate.Execute(w, page)
 }

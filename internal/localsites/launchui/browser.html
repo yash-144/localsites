@@ -5,27 +5,19 @@
 <title>{{.Title}} · Local Sites</title>
 <link rel="icon" href="data:,">
 <style>
-{{.Styles}}
-* { box-sizing: border-box; }
-body { margin: 0; background: #111a2d; }
-.launch-scene { margin: 0 auto; max-width: 850px; }
+:root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 36rem; margin: 4rem auto; padding: 0 1.25rem; }
+h1 { font-size: 1.5rem; }
 </style>
-<main class="launch-scene" data-motion="{{if .Destination}}on{{else}}off{{end}}" data-destination="{{.Destination}}">
-  {{.Mark}}
-  <div class="launch-copy">
-    <h1>{{.Title}}</h1>
-    <div class="launch-status" role="status">
-      <span class="launch-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-      <p>{{.Message}}</p>
-    </div>
-  </div>
+<main data-destination="{{.Destination}}">
+  <h1>{{.Title}}</h1>
+  <p role="status">{{.Message}}</p>
 </main>
 {{if .Destination}}
 <script>
 const view = document.querySelector("main");
 const statusText = document.querySelector("p");
 function finishWithError(title, message) {
-  view.dataset.motion = "off";
   document.querySelector("h1").textContent = title;
   statusText.textContent = message;
 }
