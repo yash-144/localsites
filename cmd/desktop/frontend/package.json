@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild app.jsx --bundle --minify --loader:.html=text --define:process.env.NODE_ENV='\"production\"' --outdir=dist && cp index.html dist/index.html"
+    "build": "esbuild app.jsx --bundle --minify --define:process.env.NODE_ENV='\"production\"' --outdir=dist && cp index.html dist/index.html"
   },
   "dependencies": {
     "@radix-ui/themes": "3.3.0",

@@ -126,7 +126,7 @@ func main() {
 		Height:           610,
 		MinWidth:         530,
 		MinHeight:        440,
-		BackgroundColour: options.NewRGB(17, 26, 45),
+		BackgroundColour: options.NewRGB(249, 250, 252),
 		OnStartup:        func(ctx context.Context) { app.ctx = ctx },
 		AssetServer:      &assetserver.Options{Assets: assets},
 		Bind:             []any{app},

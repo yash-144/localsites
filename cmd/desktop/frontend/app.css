@@ -1,5 +1,5 @@
 .radix-themes { --default-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; --color-background: #f9fafc; }
-body { margin: 0; background: #111a2d; }
+body { margin: 0; background: #f9fafc; }
 * { box-sizing: border-box; }
 h1, h2, p { margin: 0; }
 button { cursor: pointer; }
@@ -39,19 +39,7 @@ pre { margin: 8px 0 0; background: var(--slate-3); border: 1px solid var(--slate
 .error, .connection { margin: 10px 0; border-left: 2px solid var(--red-9); background: var(--red-2); color: var(--red-11); padding: 7px 10px; font-size: 13px; }
 .connection { margin: 12px 25px 0; }
 .connection { display: flex; align-items: center; gap: 12px; }
-.boot-screen {
-  position: fixed;
-  inset: 0;
-  z-index: 2;
-  overflow: auto;
-  opacity: 1;
-  transition: opacity 650ms var(--launch-out);
-}
-.boot-screen[data-leaving="true"] {
-  opacity: 0;
-  pointer-events: none;
-}
-.boot-retry { margin-top: 18px; }
+.connecting { padding: 16px 0; color: var(--slate-11); font-size: 13px; }
 .desktop-shell {
   min-height: 100dvh;
   display: flex;
@@ -60,6 +48,3 @@ pre { margin: 8px 0 0; background: var(--slate-3); border: 1px solid var(--slate
 }
 .desktop-content { flex: 1; }
 .desktop-status { min-height: 36px; display: flex; align-items: center; padding: 6px 25px; border-top: 1px solid var(--slate-5); }
-@media (prefers-reduced-motion: reduce) {
-  .boot-screen { transition: none; }
-}

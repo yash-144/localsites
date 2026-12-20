@@ -4,8 +4,6 @@ import { Button, Tabs, TextField, Theme } from '@radix-ui/themes'
 import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Copy, Folder, FolderPlus, Layers2 } from 'lucide-react'
 import '@radix-ui/themes/tokens.css'
 import '@radix-ui/themes/components.css'
-import pixelMark from '../../../internal/localsites/launchui/mark.html'
-import '../../../internal/localsites/launchui/pixel.css'
 import './app.css'
 
 const launcher = () => window.go.main.App
@@ -24,34 +22,13 @@ function Status({ site }) {
   return <span className="status"><i data-state={site.state} />{site.state === 'stopped' ? lastRan(site.lastRun) : labels[site.state]}</span>
 }
 
-function Startup({ error, leaving, onRetry, onFadeEnd }) {
-  return <main
-    className="launch-scene boot-screen"
-    data-motion={error ? 'off' : 'on'}
-    data-leaving={leaving}
-    aria-hidden={leaving || undefined}
-    onTransitionEnd={event => {
-      if (leaving && event.target === event.currentTarget && event.propertyName === 'opacity') onFadeEnd()
-    }}
-  >
-    <div dangerouslySetInnerHTML={{ __html: pixelMark }} />
-    <div className="launch-copy">
-      <h1>Local Sites</h1>
-      <div className="launch-status" role={error ? 'alert' : 'status'}>
-        <span className="launch-dots" aria-hidden="true"><i /><i /><i /></span>
-        <p>{error || 'Getting your projects ready…'}</p>
-      </div>
-      {error && <Button size="2" color="gray" className="boot-retry" onClick={onRetry}>Try again</Button>}
-    </div>
-  </main>
-}
-
-function ProjectList({ projects, onChoose, onImport, available }) {
+function ProjectList({ projects, onChoose, onImport, available, connecting }) {
   return <section className="screen">
     <header className="screen-heading">
       <h1>Projects</h1>
       <Button onClick={onImport} disabled={!available}><FolderPlus size={16} />Import project</Button>
     </header>
+    {connecting && <p className="connecting" role="status">Connecting to Local Sites…</p>}
     {projects.length === 0 && available && <div className="empty">
       <Folder size={26} strokeWidth={1.5} />
       <h2>No projects yet</h2>
@@ -204,46 +181,28 @@ function App() {
   const [id, setID] = useState(null)
   const [connection, setConnection] = useState('')
   const [boot, setBoot] = useState('starting')
-  const [bootError, setBootError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const site = projects.find(project => project.id === id)
 
   useEffect(() => {
     let active = true
-    let timer
-    const started = performance.now()
     async function connect() {
       try {
         const list = await launcher().Connect()
         if (!active) return
-        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        const remaining = reducedMotion ? 0 : Math.max(0, 260 - (performance.now() - started))
-        timer = setTimeout(() => {
-          setProjects(list || [])
-          setConnection('')
-          setBoot(reducedMotion ? 'ready' : 'revealing')
-        }, remaining)
+        setProjects(list || [])
+        setConnection('')
+        setBoot('ready')
       } catch (failure) {
         if (active) {
-          setBootError(String(failure))
+          setConnection(String(failure))
           setBoot('error')
         }
       }
     }
     connect()
-    return () => { active = false; clearTimeout(timer) }
+    return () => { active = false }
   }, [attempt])
-
-  useEffect(() => {
-    if (boot !== 'revealing') return
-    const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
-    function respectMotion() {
-      if (preference.matches) setBoot('ready')
-    }
-    respectMotion()
-    preference.addEventListener('change', respectMotion)
-    return () => preference.removeEventListener('change', respectMotion)
-  }, [boot])
 
   useEffect(() => {
     if (boot !== 'ready') return
@@ -266,7 +225,7 @@ function App() {
   }, [boot])
 
   function retry() {
-    setBootError('')
+    setConnection('')
     setBoot('starting')
     setAttempt(current => current + 1)
   }
@@ -282,19 +241,19 @@ function App() {
       : [...current, next])
   }
 
-  const showDesktop = boot === 'revealing' || boot === 'ready'
+  const available = boot === 'ready' && !connection
+  const connecting = boot === 'starting'
   return <Theme appearance="light" accentColor="indigo" grayColor="slate">
-    {showDesktop && <div className="desktop-shell">
+    <div className="desktop-shell">
       <header className="titlebar"><span className="mark"><Layers2 size={17} /></span>Local Sites</header>
       <main className="desktop-content">
         {connection && <div className="connection" role="status"><span>{connection}</span><Button variant="soft" color="gray" size="1" onClick={retry}>Reconnect</Button></div>}
-        {screen === 'projects' && <ProjectList projects={projects} onChoose={choose} onImport={() => setScreen('import')} available={!connection} />}
+        {screen === 'projects' && <ProjectList projects={projects} onChoose={choose} onImport={() => setScreen('import')} available={available} connecting={connecting} />}
         {screen === 'import' && <ImportProject onBack={() => setScreen('projects')} onImport={next => { applySite(next); choose(next.id) }} />}
         {screen === 'detail' && site && <ProjectDetail key={id} site={site} onBack={() => setScreen('projects')} onChange={applySite} />}
       </main>
-      <footer className="desktop-status"><span className="status"><i data-state={connection ? 'stopped' : 'running'} />{connection ? 'Local addresses unavailable' : 'Local addresses on'}</span></footer>
-    </div>}
-    {boot !== 'ready' && <Startup error={bootError} leaving={boot === 'revealing'} onRetry={retry} onFadeEnd={() => setBoot('ready')} />}
+      <footer className="desktop-status"><span className="status"><i data-state={available ? 'running' : 'stopped'} />{connecting ? 'Connecting…' : available ? 'Local addresses on' : 'Local addresses unavailable'}</span></footer>
+    </div>
   </Theme>
 }
 
