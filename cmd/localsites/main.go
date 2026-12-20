@@ -209,11 +209,17 @@ func setup(client *localsites.Client, binary string) error {
 	if _, err := localsites.Connect(client, binary); err != nil {
 		return err
 	}
-	err := localsites.SetUp(client, binary, elevated(binary, "enable"), func(done string) { fmt.Println("Done  " + done) })
+	err := localsites.SetUp(client, binary, elevated(binary, "enable"), func(done string) {
+		fmt.Println("Done  " + map[string]string{
+			"addresses": ".start addresses",
+			"login":     "Starts when you log in",
+			"verified":  "Checked " + localsites.WelcomeName + "." + routing.Domain,
+		}[done])
+	})
 	if err != nil {
 		return err
 	}
-	fmt.Println("\nOpen a project's folder and run: localsites import")
+	fmt.Println("\nOpen Local Sites and choose Import project.")
 	return nil
 }
 

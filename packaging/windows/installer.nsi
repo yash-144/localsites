@@ -38,16 +38,14 @@ VIAddVersionKey LegalCopyright ""
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${PARTS}/side.bmp"
 
 !define MUI_WELCOMEPAGE_TITLE "Open local projects by name"
-!define MUI_WELCOMEPAGE_TEXT "This installs Local Sites just for you, so Windows won't ask for an administrator.$\r$\n$\r$\nThis is a test version. Once it's open, choose Set up addresses to use names like my-app.start in any browser. Windows asks for permission for that step.$\r$\n$\r$\nIf Local Sites is already running, setup closes it and stops its projects."
+!define MUI_WELCOMEPAGE_TEXT "Local Sites will install for your Windows account.$\r$\n$\r$\nUpdating? Save your work first. Setup closes Local Sites and stops its running projects. Your project files and settings stay in place.$\r$\n$\r$\nAfter installation, you can allow .start addresses or open projects from the app without changing address settings."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 
 !define MUI_FINISHPAGE_TITLE "Local Sites is installed"
-!define MUI_FINISHPAGE_TEXT "You'll find it in the Start menu. To remove it, go to Windows Settings, Apps, Installed apps."
+!define MUI_FINISHPAGE_TEXT "Open Local Sites from the Start menu. Choose Set up addresses to use names like my-app.start in your browser. Windows asks for permission at that step.$\r$\n$\r$\nChoose Import project to add your first folder."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Local Sites.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Open Local Sites"
-!define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\Test checklist.txt"
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "Show the test checklist"
 !insertmacro MUI_PAGE_FINISH
 
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "This stops running projects and removes Local Sites. Your project folders stay where they are."
@@ -80,7 +78,10 @@ FunctionEnd
 !macroend
 
 Section
+  SetDetailsPrint textonly
+  DetailPrint "Closing any running copy of Local Sites…"
   !insertmacro CloseRunning
+  DetailPrint "Installing Local Sites for your account…"
   SetOutPath "$INSTDIR"
   ${If} ${IsNativeARM64}
     File "${PARTS}/arm64/Local Sites.exe"
@@ -89,7 +90,8 @@ Section
     File "${PARTS}/amd64/Local Sites.exe"
     File "${PARTS}/amd64/localsites.exe"
   ${EndIf}
-  File "/oname=Test checklist.txt" "${PARTS}/checklist.txt"
+  ; Remove the internal checklist left by earlier beta installers.
+  Delete "$INSTDIR\Test checklist.txt"
   ; A launcher from the earlier zip would keep running the old code.
   nsExec::Exec '"$INSTDIR\localsites.exe" quit'
   Pop $0
@@ -97,6 +99,7 @@ Section
     Sleep 2500
   ${EndIf}
 
+  DetailPrint "Adding Local Sites to the Start menu…"
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\Local Sites.exe"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP}"

@@ -35,7 +35,5 @@ Turn it off
      for permission once. Afterwards http://hello.start no longer opens,
      and normal websites do.
 
-If something fails, open PowerShell and send what this prints:
-  & "$env:LOCALAPPDATA\Programs\Local Sites\localsites.exe" status
-
-Project logs are in %AppData%\Local Sites
+If something fails, note the step and the error message. For project startup
+issues, open the project in Local Sites and check the Log tab.

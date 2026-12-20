@@ -86,7 +86,6 @@ func Install() (err error) {
 		return err
 	}
 	if Enabled() && sameFile(source, routerPath) {
-		linkCommand(source)
 		return nil
 	}
 	// Replace an older service, or clear what an interrupted setup left.
@@ -149,7 +148,6 @@ func Install() (err error) {
 	defer cancel()
 	for ctx.Err() == nil {
 		if Healthy() && resolvesLocally(ctx) {
-			linkCommand(source)
 			return nil
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -188,22 +186,9 @@ func ours(path, mark string) bool {
 
 const commandPath = "/usr/local/bin/localsites"
 
-// linkCommand puts localsites on the PATH. Addresses work without it, so a
-// problem here never fails setup, and someone else's file is never replaced.
-func linkCommand(router string) {
-	target := filepath.Join(filepath.Dir(router), "localsites")
-	if _, err := os.Stat(target); err != nil {
-		return
-	}
-	unlinkCommand()
-	if os.MkdirAll(filepath.Dir(commandPath), 0755) == nil {
-		_ = os.Symlink(target, commandPath)
-	}
-}
-
+// Earlier betas created a public shortcut. Clean up only that app's link.
 func unlinkCommand() {
-	if target, err := os.Readlink(commandPath); err == nil && filepath.Base(target) == "localsites" &&
-		(strings.Contains(target, "Local Sites.app/") || !exists(target)) {
+	if target, err := os.Readlink(commandPath); err == nil && strings.HasSuffix(target, "/Local Sites.app/Contents/Resources/localsites") {
 		_ = os.Remove(commandPath)
 	}
 }

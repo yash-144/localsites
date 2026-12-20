@@ -42,7 +42,9 @@ func (a *App) TurnOnAddresses() error {
 	if err != nil {
 		return err
 	}
-	return localsites.SetUp(a.client, binary, func() error { return askPermission("enable") }, func(string) {})
+	return localsites.SetUp(a.client, binary, func() error { return askPermission("enable") }, func(done string) {
+		runtime.EventsEmit(a.ctx, "setup:completed", done)
+	})
 }
 
 // Mac reports whether this is the Mac app rather than the Windows one.

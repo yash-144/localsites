@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-const setupAdds = "This adds a rule for .start names, a service on port 80, a login item and the localsites command."
+const setupAdds = "This adds a rule for .start names, a service on port 80 and a login item."
 
 // elevated runs the address helper as an administrator, asking in this terminal.
 func elevated(binary, mode string) func() error {

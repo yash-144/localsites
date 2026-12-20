@@ -23,6 +23,7 @@ GOOS=windows CGO_ENABLED=0 go vet -tags desktop,production ./internal/... ./cmd/
 
 sh scripts/build-macos.sh --release
 sh scripts/build-windows.sh
+sh scripts/test-install.sh
 
 # These files are public, so make sure nothing personal was built into them.
 email=$(git config user.email || true)

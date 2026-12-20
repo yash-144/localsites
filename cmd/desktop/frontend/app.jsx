@@ -193,7 +193,7 @@ function Projects({ usingStart, sites, boot, connection, onRetry, onImport, onSe
     <Field tone={tone}>
       {!sites.length ? <>
         <p className="quiet">Give your projects an address</p>
-        <p className="lead">Import a web project and open it by name, like my-app{suffix}.</p>
+        <p className="lead">Choose a project folder, then check its startup command and local URL. {usingStart ? 'Open it in your browser by name, like my-app.start.' : 'You can start and open it here, or turn on .start addresses in Settings.'}</p>
         <div className="deeds"><button className="btn main" onClick={onImport}>Import project</button></div>
       </> : on.length ? <ul>{on.map(site => <Row key={site.id} site={site} actions={actions} />)}</ul>
         : q ? <p className="lead">{shown.length ? 'None of these are running.' : `No project matches “${query.trim()}”.`}</p>
@@ -402,19 +402,38 @@ function Import({ usingStart, draft, sites, suffix, onBack, onDone, onFolder }) 
 /* ---------- first-time setup ---------- */
 const Facts = ({ title, rows }) => <><h2 className="facts-title">{title}</h2><dl className="facts">{rows.map(([name, detail]) => <div key={name}><dt>{name}</dt><dd>{detail}</dd></div>)}</dl></>
 
-const Welcome = ({ filling }) => <p className={`addr xl ${filling ? 'filling' : ''}`} style={{ '--n': 11 }}>
-  {filling ? <><span className="base">hello<em>.start</em></span><span className="ink pace" aria-hidden="true">hello<em>.start</em></span></> : <>hello<em>.start</em></>}
-</p>
+const setupSteps = [
+  { key: 'addresses', label: 'Allow .start addresses on this computer' },
+  { key: 'login', label: 'Start Local Sites when you log in' },
+  { key: 'verified', label: 'Check that hello.start opens' },
+]
 
-function Setup({ mac, stage, error, onRun, onSkip, onImport, onDone, hasSites, onBack }) {
-  if (stage === 'working') return <><Bar tone="on" /><Field tone="on">
-    <Welcome filling />
-    <p className="lead" role="status">{mac ? 'Enter your password when your Mac asks.' : 'Choose Yes when Windows asks for permission.'} Then Local Sites opens this address to check that it works.</p>
-  </Field></>
+function Setup({ mac, stage, completed, error, onRun, onSkip, onImport, onDone, hasSites, onBack }) {
+  if (stage === 'working') {
+    const done = setupSteps.findIndex(step => step.key === completed) + 1
+    const messages = [
+      mac ? 'Enter your password when your Mac asks to set up .start addresses.' : 'Choose Yes when Windows asks to set up .start addresses.',
+      'Setting up Local Sites to start when you log in…',
+      'Checking that hello.start opens on this computer…',
+      'Refreshing your project addresses…',
+    ]
+    return <><Bar tone="on" /><Field tone="on">
+      <h1 className="quiet">Setting up addresses</h1>
+      <p className="lead" role="status">{messages[done]}</p>
+    </Field>
+    <div className="sheet">
+      <ol className="setup-steps" aria-label="Setup progress">{setupSteps.map(({ key, label }, index) =>
+        <li key={key} className={index < done ? 'done' : ''} aria-current={index === done ? 'step' : undefined}>
+          <span aria-hidden="true">{index < done ? '✓' : index + 1}</span>
+          {index < done && <b className="sr">Complete. </b>}{label}
+        </li>
+      )}</ol>
+    </div></>
+  }
   if (stage === 'ready') return <><Bar tone="on" /><Field tone="on">
-    <Welcome />
-    <p className="lead" role="status">Addresses work on this {mac ? 'Mac' : 'PC'}. Try this one{hasSites ? '.' : ', or bring in your first project.'}</p>
-    <div className="deeds"><button className="btn main" onClick={() => launcher().OpenWelcome()}>Open hello.start</button>{hasSites ? <button className="btn" onClick={onDone}>Go to projects</button> : <button className="btn" onClick={onImport}>Import project</button>}</div>
+    <h1 className="addr xl" style={{ '--n': 11 }}>hello<em>.start</em></h1>
+    <p className="lead" role="status">Addresses work on this {mac ? 'Mac' : 'PC'}. {hasSites ? 'Your projects are ready to open by name.' : 'Choose a project folder to give it a .start address.'}</p>
+    <div className="deeds"><button className="btn main" onClick={hasSites ? onDone : onImport}>{hasSites ? 'Go to projects' : 'Import project'}</button><button className="btn" onClick={() => launcher().OpenWelcome()}>Open hello.start</button></div>
   </Field></>
   if (stage === 'declined' || stage === 'failed') return <><Bar tone={stage === 'failed' ? 'trouble' : 'rest'} /><Field tone={stage === 'failed' ? 'trouble' : 'rest'}>
     <h1 className="quiet">{stage === 'failed' ? 'Addresses aren’t ready' : 'Nothing was changed'}</h1>
@@ -425,7 +444,7 @@ function Setup({ mac, stage, error, onRun, onSkip, onImport, onDone, hasSites, o
     <Bar tone="rest" onBack={onBack} />
     <Field tone="rest">
       <h1 className="quiet">Open projects by name</h1>
-      <p className="lead">Each project gets an address like my-app.start that works in any browser. {mac ? 'Your Mac asks for your password once to allow it.' : 'Windows asks for permission once to allow it.'}</p>
+      <p className="lead">Visit my-app.start to start a project from your browser. {mac ? 'Your Mac asks for permission to route .start addresses to this Mac.' : 'Windows asks for permission to route .start addresses to this PC.'}</p>
       <div className="deeds"><button className="btn main" onClick={onRun}>Set up addresses</button>{!onBack && <button className="btn" onClick={onSkip}>Not now</button>}</div>
     </Field>
     <div className="sheet">
@@ -434,13 +453,12 @@ function Setup({ mac, stage, error, onRun, onSkip, onImport, onDone, hasSites, o
         ...(mac ? [
           ['A small service on port 80', 'Listens on this Mac only, never your network.'],
           ['A login item', 'So addresses still work after you restart.'],
-          ['The localsites command', 'The same projects, from your terminal.'],
         ] : [
           ['An answer for those names', 'From this PC only, while Local Sites runs in the background.'],
           ['A startup app', 'So addresses still work after you restart.'],
         ]),
       ]} />
-      <p className="hint foot">You can remove all of it in Settings.</p>
+      <p className="hint foot">You can turn this off in Settings. Your projects still open from the app.</p>
     </div>
   </>
 }
@@ -536,7 +554,6 @@ function Uninstall({ onBack }) {
       <Facts title="What goes" rows={[
         ['The app', 'Moved to the Bin.'],
         ['.start addresses', 'The rule, the service and the login item.'],
-        ['The localsites command', 'Removed from your terminal.'],
         ['Project list and logs', 'Deleted. Your project folders stay where they are.'],
       ]} />
     </div>
@@ -589,6 +606,9 @@ function App() {
       next = await launcher().AddressPattern()
       if (next.endsWith('.start') === on) break
       await new Promise(done => setTimeout(done, 250))
+    }
+    if (next.endsWith('.start') !== on) {
+      throw new Error('The launcher hasn’t picked up the change yet. Try again or restart it in Settings.')
     }
     const list = await launcher().Projects()
     return () => { setPattern(next); setSites(list || []) }
@@ -726,7 +746,11 @@ function App() {
 
   const offerSetup = canSetUp && !usingStart && !setupSkipped
   async function setUp() {
-    move(() => { setSetup({ stage: 'working', error: '' }); setView({ screen: 'setup' }) })
+    setSetup({ stage: 'working', error: '' })
+    setView({ screen: 'setup' })
+    const unsubscribe = window.runtime.EventsOn('setup:completed', completed => {
+      setSetup(previous => previous.stage === 'working' ? { ...previous, completed } : previous)
+    })
     try {
       await launcher().TurnOnAddresses()
       const apply = await waitForAddresses(true)
@@ -734,6 +758,8 @@ function App() {
     } catch (failure) {
       const declined = text(failure) === 'declined'
       move(() => setSetup({ stage: declined ? 'declined' : 'failed', error: declined ? '' : text(failure) }))
+    } finally {
+      unsubscribe()
     }
   }
   function skipSetup() {

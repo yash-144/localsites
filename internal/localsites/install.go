@@ -86,17 +86,17 @@ func SetUp(client *Client, binary string, permit func() error, step func(string)
 	if err := permit(); err != nil {
 		return err
 	}
-	step(".start addresses")
+	step("addresses")
 	if err := SetStartAtLogin(binary, true); err != nil {
 		return err
 	}
-	step("Starts when you log in")
+	step("login")
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	if err := CheckWelcome(ctx, routing.Domain); err != nil {
 		return err
 	}
-	step("http://" + WelcomeName + "." + routing.Domain + " opened")
+	step("verified")
 	return nil
 }
 

@@ -19,7 +19,6 @@ sips -z 256 256 packaging/mac/icon.png --out "$parts/icon.png" >/dev/null
 sips -s format ico "$parts/icon.png" --out "$parts/icon.ico" >/dev/null
 # Windows bitmaps for installers have to be plain 24-bit ones.
 python3 packaging/windows/bitmap.py packaging/windows/side.png "$parts/side.bmp"
-sed 's/$/\r/' packaging/windows/checklist.txt > "$parts/checklist.txt"
 go run github.com/tc-hib/go-winres@v0.3.3 make --in "$parts/winres.json" --out cmd/desktop/rsrc --arch amd64,arm64
 
 export GOOS=windows CGO_ENABLED=0

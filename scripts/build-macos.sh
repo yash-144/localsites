@@ -68,6 +68,8 @@ tiffutil -cathidpicheck packaging/mac/background.png packaging/mac/background@2x
 cp packaging/mac/disk-layout "$parts/disk/.DS_Store"
 hdiutil create -quiet -volname "Local Sites" -srcfolder "$parts/disk" -fs HFS+ -format UDZO dist/LocalSites.dmg
 ditto -c -k --keepParent "$app" dist/LocalSites-mac.zip
-cp scripts/install.sh dist/install.sh
+# Even if "latest" changes between requests, a published installer must
+# fetch the archive and checksums from the same release as the script.
+sed "s|releases/latest/download|releases/download/v$version|" scripts/install.sh > dist/install.sh
 (cd dist && shasum -a 256 LocalSites.dmg LocalSites-mac.zip > SHA256SUMS)
 echo "Ready in dist: LocalSites.dmg, LocalSites-mac.zip, install.sh, SHA256SUMS"

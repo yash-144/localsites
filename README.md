@@ -1,24 +1,24 @@
 # Local Sites (beta)
 
-Local Sites starts a local web project when you visit its address. The desktop app and CLI share a launcher. The launcher stores imported projects in SQLite and keeps local startup logs.
+Local Sites starts a local web project when you visit its address. The desktop app uses a background launcher that stores imported projects in SQLite and keeps local startup logs.
 
 ## Install on a Mac
 
 Local Sites needs macOS 13 or later, on Apple silicon or Intel.
 
-**Disk image.** Download `LocalSites.dmg` from the [latest release](https://github.com/yash-144/localsites-downloads/releases/latest), open it, and drag Local Sites to Applications. The app isn't signed by Apple, so your Mac stops it the first time. Choose **Done**, then go to **System Settings > Privacy & Security** and choose **Open Anyway**.
+Download `LocalSites.dmg` from the [release page](https://github.com/yash-144/localsites-downloads/releases/latest). Open it, drag Local Sites to Applications and open the copy there. This beta isn’t notarized. If macOS can’t verify the developer, [review Apple’s guidance](https://support.apple.com/en-us/102445) before deciding whether to open it.
 
-**Terminal.** This installs the same app without that warning:
+You can also install the same desktop app from Terminal. Review [the installer](https://localsites.yashgoel.tech/install.sh) before running it.
 
 ```sh
-curl -fsSL https://github.com/yash-144/localsites-downloads/releases/latest/download/install.sh | sh
+curl -fsSL https://localsites.yashgoel.tech/install.sh | sh
 ```
 
-When you first open it, the app offers to set up `.start` addresses. To remove everything later, use **Settings > Uninstall Local Sites** or `localsites uninstall`.
+When you first open it, the app offers to set up `.start` addresses. To remove everything later, use **Settings > Uninstall Local Sites**.
 
 ## Install on Windows
 
-Run `LocalSitesSetup.exe`. It isn't signed, so Windows warns you first: choose **More info**, then **Run anyway**. It installs just for you. The app asks for permission once, when you set up `.start` addresses. To remove it, go to **Settings > Apps > Installed apps**.
+Download `LocalSitesSetup.exe` for 64-bit Windows 10 or 11. This beta is unsigned. If Windows warns you, verify the source before continuing. Save your work before updating because the installer stops running projects. Setup installs for your account only. The app asks for permission once, when you set up `.start` addresses. To remove it, go to **Settings > Apps > Installed apps**.
 
 ## Build it
 
@@ -42,7 +42,7 @@ The code is private, so releases go to a public repository that holds only the i
 sh scripts/release.sh
 ```
 
-It tests and builds both apps, publishes them, then downloads them again to check. The website links to the latest release, so it offers the new version straight away without a change.
+It tests and builds both apps, publishes them, then downloads them again to check. The website pins downloads to a release. After verifying the new files, copy the version-pinned `dist/install.sh` to `public/install.sh` in the website repository and update `releaseVersion` there in the same change.
 
 ## Use it
 
@@ -56,16 +56,14 @@ If the app says an older launcher is still running, choose **Restart launcher**.
 
 The app and the launch page share one copy of Mona Sans, which is under the [SIL Open Font License](internal/localsites/launchui/mona-sans-LICENSE.txt).
 
-The `localsites` command shares the same projects. Setting up addresses puts it on your PATH:
+## Test locally
+
+The launcher bundled with the desktop app is also used by the installer. A standalone CLI is still in development. Setup does not create a new command on your PATH.
+
+Set `LOCAL_SITES_DATA` and `LOCAL_SITES_PORT` to a temporary folder and a different port when testing the launcher. The default data directory on Mac is `~/Library/Application Support/Local Sites`.
+
+On a Mac with a local release in `dist`, test the installer without touching your installed app or setting up addresses.
 
 ```sh
-cd ~/Projects/my-app
-localsites import
-localsites start my-app
-localsites logs my-app
-localsites status
+sh scripts/test-install.sh
 ```
-
-Run `localsites help` to see every command.
-
-By default the project list and logs live in `~/Library/Application Support/Local Sites`. For development, set `LOCAL_SITES_DATA` to another folder and `LOCAL_SITES_PORT` to another port, for both the app and the command. That keeps test projects and login items separate from your own. To run the launcher in the foreground, use `localsites serve`.
