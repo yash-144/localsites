@@ -137,7 +137,7 @@ function ImportProject({ onBack, onImport, addressPattern, projects }) {
   </section>
 }
 
-function StartupSettings({ site, onChange }) {
+function StartupSettings({ site, onChange, canEdit }) {
   const [folder, setFolder] = useState(site.folder)
   const [command, setCommand] = useState(site.command)
   const [url, setURL] = useState(site.url)
@@ -145,6 +145,7 @@ function StartupSettings({ site, onChange }) {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const active = ['running', 'starting', 'stopping'].includes(site.state)
+  const locked = active || !canEdit
   const dirty = folder !== site.folder || command !== site.command || url !== site.url
 
   async function choose() {
@@ -179,19 +180,20 @@ function StartupSettings({ site, onChange }) {
   }
 
   return <form className="fields startup-fields" onSubmit={save}>
-    {active && <p className="screen-hint">Stop the project to change its startup settings.</p>}
-    <FolderField id="startup-folder" folder={folder} onChoose={choose} disabled={active || busy} />
-    <label>Startup command<TextField.Root className="mono-field" required value={command} readOnly={active} onChange={event => { setCommand(event.target.value); setMessage('') }} /></label>
-    <label>Localhost URL<TextField.Root className="mono-field" required type="url" value={url} readOnly={active} onChange={event => { setURL(event.target.value); setMessage('') }} /></label>
+    {canEdit === false ? <p className="screen-hint">Restart the Local Sites launcher, then reopen the app to edit startup settings.</p>
+      : active && <p className="screen-hint">Stop the project to change its startup settings.</p>}
+    <FolderField id="startup-folder" folder={folder} onChoose={choose} disabled={locked || busy} />
+    <label>Startup command<TextField.Root className="mono-field" required value={command} readOnly={locked} onChange={event => { setCommand(event.target.value); setMessage('') }} /></label>
+    <label>Localhost URL<TextField.Root className="mono-field" required type="url" value={url} readOnly={locked} onChange={event => { setURL(event.target.value); setMessage('') }} /></label>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="form-actions">
-      <Button type="submit" disabled={!dirty || active || busy}>Save settings</Button>
+      <Button type="submit" disabled={!dirty || locked || busy}>Save settings</Button>
       {message && <span className="screen-hint" role="status">{message}</span>}
     </div>
   </form>
 }
 
-function ProjectDetail({ site, onBack, onChange }) {
+function ProjectDetail({ site, onBack, onChange, canEdit }) {
   const [tab, setTab] = useState('overview')
   const [logs, setLogs] = useState('')
   const [error, setError] = useState('')
@@ -282,7 +284,7 @@ function ProjectDetail({ site, onBack, onChange }) {
           {site.lastRun ? <div className="activity-row"><span>Startup requested</span><time dateTime={new Date(site.lastRun).toISOString()}>{lastRan(site.lastRun)}</time></div> : <p className="screen-hint">No runs yet.</p>}
         </section>
       </Tabs.Content>
-      <Tabs.Content value="startup" className="tab-page"><StartupSettings site={site} onChange={onChange} /></Tabs.Content>
+      <Tabs.Content value="startup" className="tab-page"><StartupSettings site={site} onChange={onChange} canEdit={canEdit} /></Tabs.Content>
       <Tabs.Content value="logs" className="tab-page">
         <Button variant="ghost" color="gray" onClick={() => changeTab('logs')}>Refresh logs</Button>
         <pre>{logs || 'No logs yet.'}</pre>
@@ -297,6 +299,7 @@ function App() {
   const [id, setID] = useState(null)
   const [connection, setConnection] = useState('')
   const [addressPattern, setAddressPattern] = useState('')
+  const [canEditStartup, setCanEditStartup] = useState(null)
   const [boot, setBoot] = useState('starting')
   const [attempt, setAttempt] = useState(0)
   const site = projects.find(project => project.id === id)
@@ -312,10 +315,16 @@ function App() {
         setBoot('ready')
         try {
           const pattern = await launcher().AddressPattern()
-          if (active) setAddressPattern(pattern)
+          if (active) {
+            setAddressPattern(pattern)
+            setCanEditStartup(true)
+          }
         } catch {
           const first = list?.[0]
-          if (active && first) setAddressPattern(first.address.replace('//' + first.slug + '.', '//{project}.'))
+          if (active) {
+            setAddressPattern(first ? first.address.replace('//' + first.slug + '.', '//{project}.') : '')
+            setCanEditStartup(false)
+          }
         }
       } catch (failure) {
         if (active) {
@@ -351,6 +360,7 @@ function App() {
   function retry() {
     setConnection('')
     setBoot('starting')
+    setCanEditStartup(null)
     setAttempt(current => current + 1)
   }
 
@@ -374,7 +384,7 @@ function App() {
         {connection && <div className="connection" role="status"><span>{connection}</span><Button variant="soft" color="gray" size="1" onClick={retry}>Reconnect</Button></div>}
         {screen === 'projects' && <ProjectList projects={projects} onChoose={choose} onImport={() => setScreen('import')} available={available} connecting={connecting} />}
         {screen === 'import' && <ImportProject addressPattern={addressPattern} projects={projects} onBack={() => setScreen('projects')} onImport={next => { applySite(next); choose(next.id) }} />}
-        {screen === 'detail' && site && <ProjectDetail key={id} site={site} onBack={() => setScreen('projects')} onChange={applySite} />}
+        {screen === 'detail' && site && <ProjectDetail key={id} site={site} onBack={() => setScreen('projects')} onChange={applySite} canEdit={canEditStartup} />}
       </main>
       <footer className="desktop-status"><span className="status"><i data-state={available ? 'running' : 'stopped'} />{connecting ? 'Connecting…' : available ? 'Local addresses on' : 'Local addresses unavailable'}</span></footer>
     </div>
