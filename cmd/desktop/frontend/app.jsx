@@ -346,6 +346,8 @@ function Project({ site, tab, onTab, onBack, canEdit, onSite, onRemove, actions,
 }
 
 /* ---------- import ---------- */
+const defaultImportURL = 'http://localhost:3000'
+
 function freeName(folder, sites) {
   const base = slugify(baseName(folder)).replace(/^-|-$/g, '') || 'project'
   const taken = name => name === 'hello' || sites.some(site => site.slug === name || site.name.toLowerCase() === name)
@@ -354,7 +356,7 @@ function freeName(folder, sites) {
   return { name, clash: name === base ? '' : base }
 }
 
-function Import({ usingStart, draft, sites, suffix, onBack, onDone, onFolder }) {
+function Import({ mac, usingStart, draft, sites, suffix, onBack, onDone, onFolder }) {
   const [name, setName] = useState(draft.name)
   const [command, setCommand] = useState(draft.command)
   const [url, setURL] = useState(draft.url)
@@ -368,7 +370,8 @@ function Import({ usingStart, draft, sites, suffix, onBack, onDone, onFolder }) 
     setBusy(true)
     setError('')
     try {
-      onDone(await launcher().ImportProject({ name: slug, folder: draft.folder, command, url }))
+      const localURL = mac && !url.trim() ? defaultImportURL : url
+      onDone(await launcher().ImportProject({ name: slug, folder: draft.folder, command, url: localURL }))
     } catch (failure) {
       setError(text(failure))
       setBusy(false)
@@ -391,7 +394,7 @@ function Import({ usingStart, draft, sites, suffix, onBack, onDone, onFolder }) 
       <form className="form" id="import" onSubmit={submit}>
         <FolderLine id="folder" folder={draft.folder} onChange={onFolder} />
         <div className="line"><label htmlFor="command">Startup command</label><input className="box code" id="command" required value={command} placeholder="npm run dev" spellCheck={false} autoComplete="off" onChange={event => setCommand(event.target.value)} /></div>
-        <div className="line"><label htmlFor="url">Runs at</label><input className="box code" id="url" required type="url" value={url} placeholder="http://localhost:3000" spellCheck={false} autoComplete="off" onChange={event => setURL(event.target.value)} /></div>
+        <div className="line"><label htmlFor="url">Runs at</label><input className="box code" id="url" required={!mac} type="url" value={url} placeholder={defaultImportURL} spellCheck={false} autoComplete="off" onChange={event => setURL(event.target.value)} /></div>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="after"><button className="btn main" disabled={busy || !slug || owner}>{usingStart ? 'Import and open' : 'Import'}</button><button type="button" className="btn" onClick={onBack} disabled={busy}>Cancel</button></div>
       </form>
@@ -782,7 +785,7 @@ function App() {
   else if (boot === 'ready' && (view.screen === 'setup' || (view.screen === 'projects' && !sites.length && offerSetup))) screen = <Setup {...setup} mac={mac} hasSites={sites.length > 0} onRun={setUp} onSkip={skipSetup} onImport={chooseImport} onDone={home} onBack={view.screen === 'setup' && (sites.length || setupSkipped) ? home : undefined} />
   else if (boot === 'ready' && view.screen === 'uninstall') screen = <Uninstall onBack={() => go({ screen: 'settings' })} />
   else if (boot === 'ready' && view.screen === 'project' && site) screen = <Project key={site.id} site={site} tab={view.tab} onTab={tab => setView({ ...view, tab })} onBack={home} canEdit={current} onSite={showOne} onRemove={() => remove(site)} actions={actions} toast={toast} notice={notice} />
-  else if (boot === 'ready' && view.screen === 'import') screen = <Import key={view.draft.folder} usingStart={usingStart} draft={view.draft} sites={sites} suffix={suffix} onBack={home} onFolder={chooseImport} onDone={next => {
+  else if (boot === 'ready' && view.screen === 'import') screen = <Import key={view.draft.folder} mac={mac} usingStart={usingStart} draft={view.draft} sites={sites} suffix={suffix} onBack={home} onFolder={chooseImport} onDone={next => {
     move(() => { setSites([...sitesNow.current.filter(item => item.id !== next.id), next]); setView({ screen: 'project', id: next.id, tab: 'log' }) })
     if (usingStart) actions.open(next)
   }} />
