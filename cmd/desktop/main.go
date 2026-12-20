@@ -17,6 +17,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"localsites/internal/localsites"
@@ -130,7 +131,8 @@ func main() {
 		Height:           610,
 		MinWidth:         530,
 		MinHeight:        440,
-		BackgroundColour: options.NewRGB(249, 250, 252),
+		BackgroundColour: options.NewRGB(20, 25, 35),
+		Mac:              &mac.Options{TitleBar: mac.TitleBarHidden(), Appearance: mac.NSAppearanceNameDarkAqua},
 		OnStartup:        func(ctx context.Context) { app.ctx = ctx },
 		AssetServer:      &assetserver.Options{Assets: assets},
 		Bind:             []any{app},

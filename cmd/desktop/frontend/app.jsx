@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Button, Tabs, TextField, Theme } from '@radix-ui/themes'
-import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Copy, Folder, FolderPlus, Layers2 } from 'lucide-react'
+import { Button, DropdownMenu, IconButton, Popover, Tabs, TextField, Theme, Tooltip } from '@radix-ui/themes'
+import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Copy, Folder, FolderPlus, Globe, MoreHorizontal, Search } from 'lucide-react'
 import '@radix-ui/themes/tokens.css'
 import '@radix-ui/themes/components.css'
 import './app.css'
@@ -23,10 +23,26 @@ function Status({ site }) {
 }
 
 function ProjectList({ projects, onChoose, onImport, available, connecting }) {
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLowerCase()
+  const visible = projects.filter(site => !query || site.name.toLowerCase().includes(query) || site.address.includes(query))
   return <section className="screen">
-    <header className="screen-heading">
+    <header className="screen-heading list-heading">
       <h1>Projects</h1>
-      <Button onClick={onImport} disabled={!available}><FolderPlus size={16} />Import project</Button>
+      <div className="heading-actions">
+        {projects.length > 0 && <Popover.Root>
+          <Tooltip content="Search projects">
+            <Popover.Trigger><IconButton variant="ghost" color="gray" aria-label="Search projects"><Search size={17} /></IconButton></Popover.Trigger>
+          </Tooltip>
+          <Popover.Content align="end" width="230px">
+            <TextField.Root type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search projects" aria-label="Search projects">
+              <TextField.Slot><Search size={15} /></TextField.Slot>
+            </TextField.Root>
+            {search && <Button variant="ghost" color="gray" className="clear-search" onClick={() => setSearch('')}>Clear search</Button>}
+          </Popover.Content>
+        </Popover.Root>}
+        <Button onClick={onImport} disabled={!available}><FolderPlus size={16} />Import project</Button>
+      </div>
     </header>
     {connecting && <p className="connecting" role="status">Connecting to Local Sites…</p>}
     {projects.length === 0 && available && <div className="empty">
@@ -34,24 +50,50 @@ function ProjectList({ projects, onChoose, onImport, available, connecting }) {
       <h2>No projects yet</h2>
       <p>Choose a local project folder to get started.</p>
     </div>}
-    <nav className="project-list" aria-label="Projects">
-      {projects.map(site => <button key={site.id} className="project-row" onClick={() => onChoose(site.id)}>
-        <Folder size={19} strokeWidth={1.6} />
-        <span className="project-name"><strong>{site.name}</strong><code>{displayAddress(site.address)}</code></span>
+    {visible.length > 0 && <nav className="project-list" aria-label="Projects">
+      <div className="project-columns" aria-hidden="true"><span>Project</span><span>Local address</span><span>Status</span></div>
+      {visible.map(site => <button key={site.id} className="project-row" onClick={() => onChoose(site.id)}>
+        <span className="project-name"><Folder size={17} strokeWidth={1.6} /><strong>{site.name}</strong></span>
+        <code>{displayAddress(site.address)}</code>
         <Status site={site} />
         <ChevronRight size={15} />
       </button>)}
-    </nav>
+    </nav>}
+    {projects.length > 0 && visible.length === 0 && <p className="connecting" role="status">No matching projects.</p>}
   </section>
 }
 
-function ImportProject({ onBack, onImport }) {
+function previewAddress(pattern, name, folder, projects) {
+  if (!pattern || (!name.trim() && !folder)) return ''
+  const projectName = name.trim() || folder.split(/[\/]/).filter(Boolean).at(-1) || ''
+  const base = projectName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project'
+  let slug = base
+  let candidate = projectName
+  for (let suffix = 2; projects.some(site => site.slug === slug || site.name.toLowerCase() === candidate.toLowerCase()); suffix++) {
+    slug = base + '-' + suffix
+    candidate = projectName + '-' + suffix
+  }
+  return displayAddress(pattern.replace('{project}', slug))
+}
+
+function FolderField({ id, folder, onChoose, disabled }) {
+  return <div className="field">
+    <label htmlFor={id}>Project folder</label>
+    <div className="folder-picker">
+      <TextField.Root id={id} className="mono-field" placeholder="Choose a folder" value={folder} readOnly />
+      <Button type="button" variant="outline" color="gray" onClick={onChoose} disabled={disabled}><Folder size={16} />Choose folder</Button>
+    </div>
+  </div>
+}
+
+function ImportProject({ onBack, onImport, addressPattern, projects }) {
   const [folder, setFolder] = useState('')
   const [name, setName] = useState('')
   const [command, setCommand] = useState('')
   const [url, setURL] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const address = previewAddress(addressPattern, name, folder, projects)
 
   async function choose() {
     try {
@@ -76,22 +118,77 @@ function ImportProject({ onBack, onImport }) {
   }
 
   return <section className="screen">
-    <Button variant="ghost" color="gray" onClick={onBack}><ArrowLeft size={16} />Projects</Button>
-    <h1>Import project</h1>
+    <Button className="back-link" variant="ghost" color="gray" onClick={onBack}><ArrowLeft size={16} />Projects</Button>
+    <header className="screen-heading"><h1>Import project</h1></header>
     <form className="fields" onSubmit={submit}>
-      <label>Project folder
-        <div className="folder-picker">
-          <TextField.Root placeholder="Choose a folder" value={folder} readOnly />
-          <Button type="button" variant="outline" color="gray" onClick={choose}><Folder size={16} />Choose folder</Button>
-        </div>
-      </label>
-      <label>Project name<TextField.Root value={name} placeholder="Use folder name" onChange={event => setName(event.target.value)} /></label>
-      <label>Startup command<TextField.Root required value={command} placeholder="npm run dev" onChange={event => setCommand(event.target.value)} /></label>
-      <label>Localhost URL<TextField.Root required type="url" value={url} placeholder="http://localhost:3000" onChange={event => setURL(event.target.value)} /></label>
+      <FolderField id="import-folder" folder={folder} onChoose={choose} disabled={busy} />
+      <div className="field-pair">
+        <label>Project name<TextField.Root value={name} placeholder="Use folder name" onChange={event => setName(event.target.value)} /></label>
+        <label>Local address<TextField.Root className="mono-field address-preview" value={address} placeholder="Assigned on import" readOnly /></label>
+      </div>
+      <label>Startup command<TextField.Root className="mono-field" required value={command} placeholder="npm run dev" onChange={event => setCommand(event.target.value)} /></label>
+      <label>Localhost URL<TextField.Root className="mono-field" required type="url" value={url} placeholder="http://localhost:3000" onChange={event => setURL(event.target.value)} /></label>
       {error && <p className="error" role="alert">{error}</p>}
-      <div><Button type="submit" disabled={!folder || busy}>Import project</Button></div>
+      <div className="form-actions">
+        <Button type="button" variant="outline" color="gray" onClick={onBack} disabled={busy}>Cancel</Button>
+        <Button type="submit" disabled={!folder || busy}>Import project</Button>
+      </div>
     </form>
   </section>
+}
+
+function StartupSettings({ site, onChange }) {
+  const [folder, setFolder] = useState(site.folder)
+  const [command, setCommand] = useState(site.command)
+  const [url, setURL] = useState(site.url)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const active = ['running', 'starting', 'stopping'].includes(site.state)
+  const dirty = folder !== site.folder || command !== site.command || url !== site.url
+
+  async function choose() {
+    try {
+      const path = await launcher().ChooseFolder()
+      if (path) {
+        setFolder(path)
+        setMessage('')
+      }
+    } catch (failure) {
+      setError(String(failure))
+    }
+  }
+
+  async function save(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      const updated = await launcher().UpdateStartup(site.id, { folder, command, url })
+      setFolder(updated.folder)
+      setCommand(updated.command)
+      setURL(updated.url)
+      onChange(updated)
+      setMessage('Settings saved.')
+    } catch (failure) {
+      setError(String(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <form className="fields startup-fields" onSubmit={save}>
+    {active && <p className="screen-hint">Stop the project to change its startup settings.</p>}
+    <FolderField id="startup-folder" folder={folder} onChoose={choose} disabled={active || busy} />
+    <label>Startup command<TextField.Root className="mono-field" required value={command} readOnly={active} onChange={event => { setCommand(event.target.value); setMessage('') }} /></label>
+    <label>Localhost URL<TextField.Root className="mono-field" required type="url" value={url} readOnly={active} onChange={event => { setURL(event.target.value); setMessage('') }} /></label>
+    {error && <p className="error" role="alert">{error}</p>}
+    <div className="form-actions">
+      <Button type="submit" disabled={!dirty || active || busy}>Save settings</Button>
+      {message && <span className="screen-hint" role="status">{message}</span>}
+    </div>
+  </form>
 }
 
 function ProjectDetail({ site, onBack, onChange }) {
@@ -124,6 +221,7 @@ function ProjectDetail({ site, onBack, onChange }) {
   async function changeTab(next) {
     setTab(next)
     if (next !== 'logs') return
+    setError('')
     try {
       setLogs(await launcher().Logs(site.id))
     } catch (failure) {
@@ -141,32 +239,50 @@ function ProjectDetail({ site, onBack, onChange }) {
   }
 
   return <section className="screen">
-    <Button variant="ghost" color="gray" onClick={onBack}><ArrowLeft size={16} />Projects</Button>
-    <header className="screen-heading">
+    <Button className="back-link" variant="ghost" color="gray" onClick={onBack}><ArrowLeft size={16} />Projects</Button>
+    <header className="screen-heading detail-heading">
       <div>
         <h1>{site.name}</h1>
         <div className="address-line">
           <code className="address">{displayAddress(site.address)}</code>
-          <Button variant="ghost" color="gray" size="1" onClick={copyAddress} aria-label={copied ? 'Address copied' : 'Copy address'}>
-            {copied ? <Check size={14} /> : <Copy size={14} />}
-          </Button>
+          <Tooltip content={copied ? 'Copied' : 'Copy address'}>
+            <IconButton variant="ghost" color="gray" size="1" onClick={copyAddress} aria-label={copied ? 'Address copied' : 'Copy address'}>
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+            </IconButton>
+          </Tooltip>
         </div>
+        <div className="detail-status"><Status site={site} /></div>
       </div>
-      <Button disabled={working || site.state === 'missing'} onClick={() => action('OpenSite')}>Open site <ArrowUpRight size={15} /></Button>
+      <div className="heading-actions">
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger><IconButton color="gray" variant="outline" aria-label="Project actions"><MoreHorizontal size={17} /></IconButton></DropdownMenu.Trigger>
+          <DropdownMenu.Content align="end">
+            <DropdownMenu.Item disabled={working || site.state === 'running' || site.state === 'missing'} onSelect={() => action('Start')}>Start project</DropdownMenu.Item>
+            <DropdownMenu.Item disabled={busy || ['stopped', 'stopping', 'missing'].includes(site.state)} onSelect={() => action('Stop')}>Stop project</DropdownMenu.Item>
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item onSelect={() => changeTab('startup')}>Startup settings</DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Root>
+        {site.state === 'missing'
+          ? <Button onClick={() => changeTab('startup')}><Folder size={16} />Locate folder</Button>
+          : <Button disabled={working} onClick={() => action('OpenSite')}>Open site <ArrowUpRight size={15} /></Button>}
+      </div>
     </header>
-    <div className="actions">
-      <Status site={site} />
-      <Button variant="ghost" color="gray" disabled={working || site.state === 'running' || site.state === 'missing'} onClick={() => action('Start')}>Start</Button>
-      <Button variant="ghost" color="gray" disabled={busy || site.state === 'stopped' || site.state === 'stopping' || site.state === 'missing'} onClick={() => action('Stop')}>Stop</Button>
-    </div>
     <Tabs.Root value={tab} onValueChange={changeTab}>
-      <Tabs.List aria-label="Project details"><Tabs.Trigger value="overview">Overview</Tabs.Trigger><Tabs.Trigger value="logs">Logs</Tabs.Trigger></Tabs.List>
+      <Tabs.List aria-label="Project details"><Tabs.Trigger value="overview">Overview</Tabs.Trigger><Tabs.Trigger value="logs">Logs</Tabs.Trigger><Tabs.Trigger value="startup">Startup settings</Tabs.Trigger></Tabs.List>
       {error && <p className="error" role="alert">{error}</p>}
       <Tabs.Content value="overview" className="tab-page">
         {!error && site.message && <p className="error" role="status">{site.message}</p>}
-        <h2>Project settings</h2>
-        <dl><dt>Folder</dt><dd>{site.folder}</dd><dt>Startup command</dt><dd><code>{site.command}</code></dd><dt>Localhost URL</dt><dd><code>{site.url}</code></dd></dl>
+        <section className="detail-section">
+          <h2>Services</h2>
+          <div className="service-row"><span><Globe size={17} strokeWidth={1.6} />Web app</span><span className="status"><i data-state={site.state} />{labels[site.state]}</span></div>
+        </section>
+        <section className="detail-section activity">
+          <h2>Recent activity</h2>
+          {site.lastRun ? <div className="activity-row"><span>Startup requested</span><time dateTime={new Date(site.lastRun).toISOString()}>{lastRan(site.lastRun)}</time></div> : <p className="screen-hint">No runs yet.</p>}
+        </section>
       </Tabs.Content>
+      <Tabs.Content value="startup" className="tab-page"><StartupSettings site={site} onChange={onChange} /></Tabs.Content>
       <Tabs.Content value="logs" className="tab-page">
         <Button variant="ghost" color="gray" onClick={() => changeTab('logs')}>Refresh logs</Button>
         <pre>{logs || 'No logs yet.'}</pre>
@@ -180,6 +296,7 @@ function App() {
   const [screen, setScreen] = useState('projects')
   const [id, setID] = useState(null)
   const [connection, setConnection] = useState('')
+  const [addressPattern, setAddressPattern] = useState('')
   const [boot, setBoot] = useState('starting')
   const [attempt, setAttempt] = useState(0)
   const site = projects.find(project => project.id === id)
@@ -193,6 +310,13 @@ function App() {
         setProjects(list || [])
         setConnection('')
         setBoot('ready')
+        try {
+          const pattern = await launcher().AddressPattern()
+          if (active) setAddressPattern(pattern)
+        } catch {
+          const first = list?.[0]
+          if (active && first) setAddressPattern(first.address.replace('//' + first.slug + '.', '//{project}.'))
+        }
       } catch (failure) {
         if (active) {
           setConnection(String(failure))
@@ -243,13 +367,13 @@ function App() {
 
   const available = boot === 'ready' && !connection
   const connecting = boot === 'starting'
-  return <Theme appearance="light" accentColor="indigo" grayColor="slate">
+  return <Theme appearance="dark" accentColor="indigo" grayColor="slate">
     <div className="desktop-shell">
-      <header className="titlebar"><span className="mark"><Layers2 size={17} /></span>Local Sites</header>
+      <div className="window-drag" aria-hidden="true" />
       <main className="desktop-content">
         {connection && <div className="connection" role="status"><span>{connection}</span><Button variant="soft" color="gray" size="1" onClick={retry}>Reconnect</Button></div>}
         {screen === 'projects' && <ProjectList projects={projects} onChoose={choose} onImport={() => setScreen('import')} available={available} connecting={connecting} />}
-        {screen === 'import' && <ImportProject onBack={() => setScreen('projects')} onImport={next => { applySite(next); choose(next.id) }} />}
+        {screen === 'import' && <ImportProject addressPattern={addressPattern} projects={projects} onBack={() => setScreen('projects')} onImport={next => { applySite(next); choose(next.id) }} />}
         {screen === 'detail' && site && <ProjectDetail key={id} site={site} onBack={() => setScreen('projects')} onChange={applySite} />}
       </main>
       <footer className="desktop-status"><span className="status"><i data-state={available ? 'running' : 'stopped'} />{connecting ? 'Connecting…' : available ? 'Local addresses on' : 'Local addresses unavailable'}</span></footer>
