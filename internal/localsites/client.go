@@ -39,6 +39,18 @@ func (c *Client) Import(project Project) (Site, error) {
 	return site, err
 }
 
+func (c *Client) AddressPattern() (string, error) {
+	var pattern string
+	err := c.request("GET", "/address-pattern", nil, &pattern)
+	return pattern, err
+}
+
+func (c *Client) UpdateStartup(id int64, settings StartupSettings) (Site, error) {
+	var site Site
+	err := c.request("PUT", fmt.Sprintf("/projects/%d", id), settings, &site)
+	return site, err
+}
+
 func (c *Client) Start(id int64) (Site, error) {
 	var site Site
 	err := c.request("POST", fmt.Sprintf("/projects/%d/start", id), nil, &site)

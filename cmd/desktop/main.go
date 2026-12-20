@@ -35,6 +35,10 @@ func (a *App) Projects() ([]localsites.Site, error) { return a.client.List() }
 func (a *App) ImportProject(project localsites.Project) (localsites.Site, error) {
 	return a.client.Import(project)
 }
+func (a *App) AddressPattern() (string, error) { return a.client.AddressPattern() }
+func (a *App) UpdateStartup(id int64, settings localsites.StartupSettings) (localsites.Site, error) {
+	return a.client.UpdateStartup(id, settings)
+}
 func (a *App) Start(id int64) (localsites.Site, error) { return a.client.Start(id) }
 func (a *App) Stop(id int64) (localsites.Site, error)  { return a.client.Stop(id) }
 func (a *App) Logs(id int64) (string, error)           { return a.client.Logs(id) }

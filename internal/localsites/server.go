@@ -98,6 +98,9 @@ func Serve(ctx context.Context, port int, suffix string) error {
 
 func (l *Launcher) control(shutdown func()) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /address-pattern", func(w http.ResponseWriter, r *http.Request) {
+		sendJSON(w, l.address("{project}"))
+	})
 	mux.HandleFunc("POST /shutdown", func(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, true)
 		shutdown()
@@ -123,6 +126,28 @@ func (l *Launcher) control(shutdown func()) http.Handler {
 		}
 		sendJSON(w, l.site(p))
 	})
+	mux.HandleFunc("PUT /projects/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			jsonError(w, http.StatusNotFound, errors.New("Project not found"))
+			return
+		}
+		var settings StartupSettings
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&settings); err != nil {
+			jsonError(w, http.StatusBadRequest, errors.New("Invalid startup settings"))
+			return
+		}
+		project, err := l.updateStartup(id, settings)
+		if errors.Is(err, sql.ErrNoRows) {
+			jsonError(w, http.StatusNotFound, errors.New("Project not found"))
+			return
+		}
+		if err != nil {
+			jsonError(w, http.StatusBadRequest, err)
+			return
+		}
+		sendJSON(w, l.site(project))
+	})
 	mux.HandleFunc("/projects/{id}/{action}", func(w http.ResponseWriter, r *http.Request) {
 		p, err := readProject(l.db.QueryRow("SELECT "+projectColumns+" FROM projects WHERE id = ?", r.PathValue("id")))
 		if err != nil {
@@ -139,7 +164,7 @@ func (l *Launcher) control(shutdown func()) http.Handler {
 			sendJSON(w, logs)
 			return
 		case r.Method == "POST" && r.PathValue("action") == "start":
-			err = l.start(p)
+			err = l.start(p.ID)
 		case r.Method == "POST" && r.PathValue("action") == "stop":
 			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 			defer cancel()
@@ -199,16 +224,19 @@ func (l *Launcher) browser(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, struct{ State, Message string }{site.State, site.Message})
 		return
 	}
-	destination := strings.TrimSuffix(p.URL, "/") + r.URL.EscapedPath()
+	if site.State != "running" {
+		if err := l.start(p.ID); err != nil {
+			showPage(w, http.StatusServiceUnavailable, launchPage{Title: "Couldn't open " + p.Name, Message: err.Error() + " Open Local Sites for more details."})
+			return
+		}
+		site = l.site(p)
+	}
+	destination := strings.TrimSuffix(site.URL, "/") + r.URL.EscapedPath()
 	if r.URL.RawQuery != "" {
 		destination += "?" + r.URL.RawQuery
 	}
 	if site.State == "running" {
 		http.Redirect(w, r, destination, http.StatusFound)
-		return
-	}
-	if err := l.start(p); err != nil {
-		showPage(w, http.StatusServiceUnavailable, launchPage{Title: "Couldn't open " + p.Name, Message: err.Error() + " Open Local Sites for more details."})
 		return
 	}
 	showPage(w, http.StatusOK, launchPage{Title: "Starting " + p.Name, Message: "Waiting for the site to open…", Destination: destination})

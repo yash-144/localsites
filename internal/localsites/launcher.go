@@ -29,6 +29,7 @@ type Launcher struct {
 type run struct {
 	cmd     *exec.Cmd
 	exited  chan struct{}
+	url     string
 	state   string
 	message string
 }
@@ -41,17 +42,24 @@ func newLauncher(dir, suffix, port string) (*Launcher, error) {
 	return &Launcher{db: db, dir: dir, suffix: suffix, port: port, runs: make(map[int64]*run)}, nil
 }
 
-func (l *Launcher) site(p Project) Site {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	address := "http://" + p.Slug + "." + l.suffix
+func (l *Launcher) address(slug string) string {
+	address := "http://" + slug + "." + l.suffix
 	if l.port != "80" {
 		address += ":" + l.port
 	}
-	s := Site{Project: p, Address: address, State: "stopped"}
+	return address
+}
+
+func (l *Launcher) site(p Project) Site {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := Site{Project: p, Address: l.address(p.Slug), State: "stopped"}
 	if r := l.runs[p.ID]; r != nil {
 		s.State = r.state
 		s.Message = r.message
+		if r.state == "starting" || r.state == "running" {
+			s.URL = r.url
+		}
 	} else if info, err := os.Stat(p.Folder); err != nil || !info.IsDir() {
 		s.State = "missing"
 		s.Message = "The project folder could not be found."
@@ -84,19 +92,53 @@ func (l *Launcher) list() ([]Site, error) {
 	return sites, nil
 }
 
-func (l *Launcher) start(p Project) error {
+func (l *Launcher) updateStartup(id int64, next StartupSettings) (Project, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	p, err := readProject(l.db.QueryRow("SELECT "+projectColumns+" FROM projects WHERE id = ?", id))
+	if err != nil {
+		return p, err
+	}
+	if r := l.runs[id]; r != nil && r.cmd != nil && processGroupAlive(r.cmd.Process.Pid) {
+		return p, errors.New("Stop the project before changing its startup settings")
+	}
+	next, err = validateStartup(next)
+	if err != nil {
+		return p, err
+	}
+	var taken bool
+	if err := l.db.QueryRow("SELECT EXISTS(SELECT 1 FROM projects WHERE folder = ? AND id <> ?)", next.Folder, id).Scan(&taken); err != nil {
+		return p, err
+	}
+	if taken {
+		return p, errors.New("This folder belongs to another project")
+	}
+	_, err = l.db.Exec("UPDATE projects SET folder = ?, command = ?, url = ? WHERE id = ?", next.Folder, next.Command, next.URL, id)
+	if err != nil {
+		return p, err
+	}
+	delete(l.runs, id)
+	p.Folder, p.Command, p.URL = next.Folder, next.Command, next.URL
+	return p, nil
+}
+
+func (l *Launcher) start(id int64) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
 		return errors.New("Local Sites is closing")
 	}
-	if r := l.runs[p.ID]; r != nil {
+	if r := l.runs[id]; r != nil {
 		if r.state == "running" || r.state == "starting" {
 			return nil
 		}
 		if r.cmd != nil && processGroupAlive(r.cmd.Process.Pid) {
 			return errors.New("The project's previous run is still active")
 		}
+	}
+	p, err := readProject(l.db.QueryRow("SELECT "+projectColumns+" FROM projects WHERE id = ?", id))
+	if err != nil {
+		return err
 	}
 	if info, err := os.Stat(p.Folder); err != nil || !info.IsDir() {
 		return l.failedStart(p.ID, "The project folder could not be found.")
@@ -126,7 +168,7 @@ func (l *Launcher) start(p Project) error {
 		log.Close()
 		return l.failedStart(p.ID, "The startup command could not run.")
 	}
-	r := &run{cmd: cmd, exited: make(chan struct{}), state: "starting"}
+	r := &run{cmd: cmd, exited: make(chan struct{}), state: "starting", url: p.URL}
 	l.runs[p.ID] = r
 	go func() {
 		_ = cmd.Wait()

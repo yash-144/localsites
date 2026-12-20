@@ -31,6 +31,12 @@ type Site struct {
 	Message string `json:"message,omitempty"`
 }
 
+type StartupSettings struct {
+	Folder  string `json:"folder"`
+	Command string `json:"command"`
+	URL     string `json:"url"`
+}
+
 var domainCharacters = regexp.MustCompile("[^a-z0-9]+")
 
 func DataDir() (string, error) {
@@ -74,45 +80,25 @@ func readProject(row rowScanner) (Project, error) {
 }
 
 func addProject(db *sql.DB, p Project) (Project, error) {
-	if strings.TrimSpace(p.Folder) == "" {
-		return p, errors.New("Choose a project folder")
-	}
 	p = Project{Name: p.Name, Folder: p.Folder, Command: p.Command, URL: p.URL}
-	folder, err := filepath.Abs(strings.TrimSpace(p.Folder))
+	settings, err := validateStartup(StartupSettings{Folder: p.Folder, Command: p.Command, URL: p.URL})
 	if err != nil {
 		return p, err
 	}
-	folder, err = filepath.EvalSymlinks(folder)
-	if err != nil {
-		return p, errors.New("Choose an existing project folder")
-	}
-	info, err := os.Stat(folder)
-	if err != nil || !info.IsDir() {
-		return p, errors.New("Choose an existing project folder")
-	}
-	p.Folder = folder
+	p.Folder, p.Command, p.URL = settings.Folder, settings.Command, settings.URL
 	p.Name = strings.TrimSpace(p.Name)
 	if p.Name == "" {
-		p.Name = filepath.Base(folder)
+		p.Name = filepath.Base(p.Folder)
 	}
 	if slug := domainCharacters.ReplaceAllString(strings.ToLower(p.Name), "-"); len(slug) > 52 {
 		return p, errors.New("Use a shorter project name")
 	}
-	p.Command = strings.TrimSpace(p.Command)
-	if p.Command == "" {
-		return p, errors.New("Enter a startup command")
-	}
-	p.URL = strings.TrimSpace(p.URL)
-	if _, err := projectURL(p.URL); err != nil {
-		return p, err
-	}
-
 	tx, err := db.Begin()
 	if err != nil {
 		return p, err
 	}
 	defer tx.Rollback()
-	existing, err := readProject(tx.QueryRow("SELECT "+projectColumns+" FROM projects WHERE folder = ?", folder))
+	existing, err := readProject(tx.QueryRow("SELECT "+projectColumns+" FROM projects WHERE folder = ?", p.Folder))
 	if err == nil {
 		return existing, nil
 	}
@@ -149,6 +135,33 @@ func addProject(db *sql.DB, p Project) (Project, error) {
 		return p, err
 	}
 	return p, tx.Commit()
+}
+
+func validateStartup(settings StartupSettings) (StartupSettings, error) {
+	settings.Folder = strings.TrimSpace(settings.Folder)
+	if settings.Folder == "" {
+		return settings, errors.New("Choose a project folder")
+	}
+	folder, err := filepath.Abs(settings.Folder)
+	if err != nil {
+		return settings, err
+	}
+	folder, err = filepath.EvalSymlinks(folder)
+	if err != nil {
+		return settings, errors.New("Choose an existing project folder")
+	}
+	info, err := os.Stat(folder)
+	if err != nil || !info.IsDir() {
+		return settings, errors.New("Choose an existing project folder")
+	}
+	settings.Folder = folder
+	settings.Command = strings.TrimSpace(settings.Command)
+	if settings.Command == "" {
+		return settings, errors.New("Enter a startup command")
+	}
+	settings.URL = strings.TrimSpace(settings.URL)
+	_, err = projectURL(settings.URL)
+	return settings, err
 }
 
 func projectURL(value string) (*url.URL, error) {
