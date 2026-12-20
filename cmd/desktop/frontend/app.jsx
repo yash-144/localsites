@@ -1,394 +1,747 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Button, DropdownMenu, IconButton, Popover, Tabs, TextField, Theme, Tooltip } from '@radix-ui/themes'
-import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Copy, Folder, FolderPlus, Globe, MoreHorizontal, Search } from 'lucide-react'
-import '@radix-ui/themes/tokens.css'
-import '@radix-ui/themes/components.css'
+import { flushSync } from 'react-dom'
 import './app.css'
 
 const launcher = () => window.go.main.App
-const labels = { running: 'Running', starting: 'Starting', stopped: 'Stopped', stopping: 'Stopping', failed: 'Couldn’t start', missing: 'Folder missing' }
-const displayAddress = address => address.replace('http://', '')
 
-function lastRan(timestamp) {
-  if (!timestamp) return 'Never ran'
-  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60000))
-  if (minutes === 0) return 'Last ran just now'
+/* ---------- words ---------- */
+const text = failure => String(failure?.message || failure)
+const isMissing = site => site.state === 'missing' || (site.state === 'failed' && /folder could not be found/.test(site.message))
+const isOn = site => ['running', 'starting', 'stopping'].includes(site.state)
+const isBad = site => ['failed', 'missing'].includes(site.state)
+// The port is plumbing. Copying and opening still use the full address.
+const shown = address => address.replace(/^http:\/\//, '').replace(/:\d+$/, '')
+const slugify = value => value.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+const tidy = folder => folder.replace(/^\/Users\/[^/]+(?=\/|$)/, '~')
+const baseName = folder => folder.split(/[\/\\]/).filter(Boolean).at(-1) || ''
+
+function span(since) {
+  const minutes = Math.floor((Date.now() - since) / 60000)
+  if (minutes < 1) return ''
   const [count, unit] = minutes < 60 ? [minutes, 'minute'] : minutes < 1440 ? [Math.floor(minutes / 60), 'hour'] : [Math.floor(minutes / 1440), 'day']
-  return 'Last ran ' + count + ' ' + unit + (count === 1 ? '' : 's') + ' ago'
+  return `${count} ${unit}${count === 1 ? '' : 's'}`
 }
 
-function Status({ site }) {
-  return <span className="status"><i data-state={site.state} />{site.state === 'stopped' ? lastRan(site.lastRun) : labels[site.state]}</span>
+function says(site) {
+  const time = span(site.lastRun)
+  if (isMissing(site)) return 'Folder not found'
+  if (site.state === 'running') return time ? `Running for ${time}` : 'Just started'
+  if (site.state === 'starting') return 'Starting'
+  if (site.state === 'stopping') return 'Stopping'
+  if (site.state === 'failed') return (site.message || 'Couldn’t start').split('. ')[0].replace(/\.$/, '')
+  if (!site.lastRun) return 'Not started yet'
+  return time ? `Last ran ${time} ago` : 'Last ran just now'
 }
 
-function ProjectList({ projects, onChoose, onImport, available, connecting }) {
-  const [search, setSearch] = useState('')
-  const query = search.trim().toLowerCase()
-  const visible = projects.filter(site => !query || site.name.toLowerCase().includes(query) || site.address.includes(query))
-  return <section className="screen">
-    <header className="screen-heading list-heading">
-      <h1>Projects</h1>
-      <div className="heading-actions">
-        {projects.length > 0 && <Popover.Root>
-          <Tooltip content="Search projects">
-            <Popover.Trigger><IconButton variant="ghost" color="gray" aria-label="Search projects"><Search size={17} /></IconButton></Popover.Trigger>
-          </Tooltip>
-          <Popover.Content align="end" width="230px">
-            <TextField.Root type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search projects" aria-label="Search projects">
-              <TextField.Slot><Search size={15} /></TextField.Slot>
-            </TextField.Root>
-            {search && <Button variant="ghost" color="gray" className="clear-search" onClick={() => setSearch('')}>Clear search</Button>}
-          </Popover.Content>
-        </Popover.Root>}
-        <Button onClick={onImport} disabled={!available}><FolderPlus size={16} />Import project</Button>
-      </div>
-    </header>
-    {connecting && <p className="connecting" role="status">Connecting to Local Sites…</p>}
-    {projects.length === 0 && available && <div className="empty">
-      <Folder size={26} strokeWidth={1.5} />
-      <h2>No projects yet</h2>
-      <p>Choose a local project folder to get started.</p>
-    </div>}
-    {visible.length > 0 && <nav className="project-list" aria-label="Projects">
-      <div className="project-columns" aria-hidden="true"><span>Project</span><span>Local address</span><span>Status</span></div>
-      {visible.map(site => <button key={site.id} className="project-row" onClick={() => onChoose(site.id)}>
-        <span className="project-name"><Folder size={17} strokeWidth={1.6} /><strong>{site.name}</strong></span>
-        <code>{displayAddress(site.address)}</code>
-        <Status site={site} />
-        <ChevronRight size={15} />
-      </button>)}
-    </nav>}
-    {projects.length > 0 && visible.length === 0 && <p className="connecting" role="status">No matching projects.</p>}
+/* ---------- moving between screens ----------
+   The address you picked travels, the field resizes and the rest fades. */
+const still = matchMedia('(prefers-reduced-motion: reduce)')
+
+function nameMovers() {
+  document.querySelectorAll('[data-move]').forEach(element => {
+    const box = element.getBoundingClientRect()
+    element.style.viewTransitionName = box.bottom > 0 && box.top < innerHeight ? element.dataset.move : 'none'
+  })
+}
+
+function move(update) {
+  if (!document.startViewTransition || still.matches || document.hidden) return flushSync(update)
+  nameMovers()
+  const transition = document.startViewTransition(() => {
+    flushSync(update)
+    nameMovers()
+  })
+  transition.ready.catch(() => {})
+  transition.finished.catch(() => {}).then(() => document.querySelectorAll('[data-move]').forEach(element => { element.style.viewTransitionName = '' }))
+}
+
+/* ---------- pieces ---------- */
+const shapes = {
+  find: <><circle cx="7" cy="7" r="4.5" /><path d="m10.500 10.500 3 3" /></>,
+  settings: <><path d="M2 5h6.500M12.500 5H14M2 11h1.500M7.500 11H14" /><circle cx="10.500" cy="5" r="2" /><circle cx="5.500" cy="11" r="2" /></>,
+  back: <path d="M9.500 3.500 5 8l4.500 4.500" />,
+  copy: <><rect x="5.500" y="5.500" width="8" height="8" rx="2" /><path d="M10.500 3.200A1.700 1.700 0 0 0 9 2.500H4.200A1.700 1.700 0 0 0 2.500 4.200V9c0 .7.3 1.200.7 1.500" /></>,
+  done: <path d="m3 8.500 3.200 3.200L13 4.800" />,
+  more: <g fill="currentColor" stroke="none"><circle cx="3.500" cy="8" r="1.250" /><circle cx="8" cy="8" r="1.250" /><circle cx="12.500" cy="8" r="1.250" /></g>,
+}
+const Icon = ({ name }) => <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{shapes[name]}</svg>
+
+// A starting address fills at the pace of the project's last start, and holds
+// short of full until the launcher says the site has answered.
+function filled(site) {
+  return 95 * (1 - Math.exp(-2.2 * Math.max(0, Date.now() - site.lastRun) / (site.startMs || 5000)))
+}
+
+function Address({ site, size }) {
+  const name = <>{site.slug}<em>{shown(site.address).slice(site.slug.length)}</em></>
+  const starting = site.state === 'starting'
+  const style = { '--n': shown(site.address).length }
+  if (starting) style['--p'] = filled(site)
+  return <span className={`addr ${size} ${starting ? 'filling' : ''}`} data-move={`site-${site.slug}`} style={style}>
+    {starting ? <><span className="base">{name}</span><span className="ink" aria-hidden="true">{name}</span></> : name}
+  </span>
+}
+
+function Bar({ tone, onBack, backTo = 'Projects', children }) {
+  return <header className="bar" data-tone={tone} data-move="bar">
+    {onBack && <button className="back" onClick={onBack}><Icon name="back" />{backTo}</button>}
+    <div className="push" />
+    {children}
+  </header>
+}
+
+function Field({ tone, children }) {
+  return <section className="field" data-tone={tone}>
+    <div className="field-bg" data-move="field" />
+    <div className="field-body" data-move="field-body">{children}</div>
   </section>
 }
 
-function previewAddress(pattern, name, folder, projects) {
-  if (!pattern || (!name.trim() && !folder)) return ''
-  const projectName = name.trim() || folder.split(/[\/]/).filter(Boolean).at(-1) || ''
-  const base = projectName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project'
-  let slug = base
-  let candidate = projectName
-  for (let suffix = 2; projects.some(site => site.slug === slug || site.name.toLowerCase() === candidate.toLowerCase()); suffix++) {
-    slug = base + '-' + suffix
-    candidate = projectName + '-' + suffix
-  }
-  return displayAddress(pattern.replace('{project}', slug))
-}
+function Menu({ items }) {
+  const [open, setOpen] = useState(false)
+  const root = useRef(null)
+  const buttons = () => [...root.current.querySelectorAll('[role="menuitem"]')]
 
-function FolderField({ id, folder, onChoose, disabled }) {
-  return <div className="field">
-    <label htmlFor={id}>Project folder</label>
-    <div className="folder-picker">
-      <TextField.Root id={id} className="mono-field" placeholder="Choose a folder" value={folder} readOnly />
-      <Button type="button" variant="outline" color="gray" onClick={onChoose} disabled={disabled}><Folder size={16} />Choose folder</Button>
-    </div>
+  useEffect(() => {
+    if (!open) return
+    buttons()[0]?.focus()
+    const outside = event => { if (!root.current.contains(event.target)) setOpen(false) }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [open])
+
+  function keys(event) {
+    if (!open) return
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
+    if (step) {
+      event.preventDefault()
+      const all = buttons()
+      all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus()
+    }
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      event.stopPropagation()
+      setOpen(false)
+      root.current.querySelector('.icon').focus()
+    }
+  }
+
+  return <div className="menu-root" ref={root} onKeyDown={keys}>
+    <button className="icon" aria-label="More actions" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="more" /></button>
+    {open && <div className="menu" role="menu">
+      {items.map(([label, run]) => <button key={label} role="menuitem" onClick={() => { setOpen(false); run() }}>{label}</button>)}
+    </div>}
   </div>
 }
 
-function ImportProject({ onBack, onImport, addressPattern, projects }) {
-  const [folder, setFolder] = useState('')
-  const [name, setName] = useState('')
-  const [command, setCommand] = useState('')
-  const [url, setURL] = useState('')
+/* ---------- projects ---------- */
+function Row({ site, actions }) {
+  const [verb, run] = isMissing(site) ? ['Locate', actions.locate]
+    : site.state === 'running' ? ['Open', actions.open]
+    : site.state === 'starting' ? ['Stop', actions.stop]
+    : site.state === 'stopping' ? ['Stop', null]
+    : [site.state === 'failed' ? 'Try again' : 'Start', actions.start]
+  return <li className="row">
+    <button className="open" onClick={() => actions.show(site)} aria-label={`${shown(site.address)}, ${says(site)}. Show project`}><Address site={site} size={isOn(site) ? 'lg' : 'sm'} /></button>
+    <span className={`says ${isBad(site) ? 'alert' : ''}`}>{says(site)}</span>
+    <button className="btn" disabled={!run} onClick={() => run(site)} aria-label={`${verb} ${site.slug}`}>{verb}</button>
+  </li>
+}
+
+function Projects({ usingStart, sites, boot, connection, onRetry, onImport, onSettings, actions, notice, suffix }) {
+  const [query, setQuery] = useState(null)
+  const input = useRef(null)
+  const q = (query || '').trim().toLowerCase()
+  const shown = sites.filter(site => !q || site.slug.includes(q) || site.name.toLowerCase().includes(q))
+  const on = shown.filter(isOn)
+  const off = shown.filter(site => !isOn(site)).sort((a, b) => isBad(b) - isBad(a))
+
+  useEffect(() => {
+    if (!sites.length) return
+    function keys(event) {
+      if (event.metaKey && event.key === 'f') {
+        event.preventDefault()
+        setQuery(current => current ?? '')
+        input.current?.focus()
+      }
+      if (event.key === 'Escape') setQuery(null)
+    }
+    document.addEventListener('keydown', keys)
+    return () => document.removeEventListener('keydown', keys)
+  }, [sites.length > 0])
+
+  if (boot !== 'ready') return <>
+    <Bar tone={boot === 'error' ? 'trouble' : 'rest'} />
+    <Field tone={boot === 'error' ? 'trouble' : 'rest'}>
+      {boot === 'error'
+        ? <><h1 className="quiet">Local Sites couldn’t start</h1><p className="lead" role="alert">{connection}</p><div className="deeds"><button className="btn main" onClick={onRetry}>Try again</button></div></>
+        : <p className="lead late" role="status">Starting Local Sites</p>}
+    </Field>
+  </>
+
+  const tone = on.length ? 'on' : 'rest'
+  return <>
+    <Bar tone={tone}>
+      {sites.length > 0 && (query === null
+        ? <button className="icon" onClick={() => setQuery('')} aria-label="Find a project" title="Find a project"><Icon name="find" /></button>
+        : <label className="find"><Icon name="find" /><input ref={input} autoFocus type="search" value={query} placeholder="Find a project" aria-label="Find a project" onChange={event => setQuery(event.target.value)} onBlur={() => { if (!query) setQuery(null) }} /></label>)}
+      <button className="icon" onClick={onSettings} aria-label="Settings" title="Settings"><Icon name="settings" /></button>
+      {sites.length > 0 && <button className="btn" onClick={onImport}>Import project</button>}
+    </Bar>
+    {notice}
+    <h1 className="sr">Projects</h1>
+    <Field tone={tone}>
+      {!sites.length ? <>
+        <p className="quiet">Give your projects an address</p>
+        <p className="lead">Import a web project and open it by name, like shop{suffix}.</p>
+        <div className="deeds"><button className="btn main" onClick={onImport}>Import project</button></div>
+      </> : on.length ? <ul>{on.map(site => <Row key={site.id} site={site} actions={actions} />)}</ul>
+        : q ? <p className="lead">{shown.length ? 'None of these are running.' : `No project matches “${query.trim()}”.`}</p>
+        : <><p className="quiet">Nothing running</p><p className="lead">{usingStart ? 'Start a project here, or visit its address in your browser.' : 'Start a project to open it.'}</p></>}
+    </Field>
+    {sites.length > 0 && <div className="sheet">{off.length > 0 && <ul>{off.map(site => <Row key={site.id} site={site} actions={actions} />)}</ul>}</div>}
+  </>
+}
+
+/* ---------- one project ---------- */
+function Log({ site }) {
+  const [log, setLog] = useState(null)
+  const box = useRef(null)
+  const follow = useRef(true)
+
+  useEffect(() => {
+    let active = true, timer
+    async function read() {
+      try {
+        const next = await launcher().Logs(site.id)
+        // Dev servers colour their output. The escape codes mean nothing here.
+        if (active) setLog(next.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''))
+      } catch { /* the connection notice covers this */ }
+      if (active) timer = setTimeout(read, 1000)
+    }
+    read()
+    return () => { active = false; clearTimeout(timer) }
+  }, [site.id])
+
+  useLayoutEffect(() => {
+    if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight
+  }, [log])
+
+  if (log === null) return null
+  if (!log.trim()) return <p className="hint">{site.lastRun ? 'No output yet.' : 'Output from the startup command appears here.'}</p>
+  return <pre className="log" ref={box} tabIndex={0} aria-label="Log" onScroll={event => {
+    const { scrollTop, clientHeight, scrollHeight } = event.currentTarget
+    follow.current = scrollHeight - scrollTop - clientHeight < 24
+  }}>{log.trimEnd()}</pre>
+}
+
+function FolderLine({ id, folder, locked, onChange }) {
+  return <div className="line"><label htmlFor={id}>Folder</label><div className="pair">
+    <input className="box code" id={id} value={tidy(folder)} title={folder} readOnly />
+    {!locked && <button type="button" className="btn" onClick={onChange}>Change</button>}
+  </div></div>
+}
+
+function Startup({ site, canEdit, onSite, onRemove, toast }) {
+  const [folder, setFolder] = useState(site.folder)
+  const [command, setCommand] = useState(site.command)
+  const [url, setURL] = useState(site.url)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const address = previewAddress(addressPattern, name, folder, projects)
+  const locked = isOn(site) || !canEdit
+  const dirty = folder !== site.folder || command !== site.command || url !== site.url
 
   async function choose() {
     try {
-      const result = await launcher().ChooseFolder()
-      if (result) setFolder(result)
-    } catch (failure) {
-      setError(String(failure))
-    }
+      const path = await launcher().ChooseFolder()
+      if (path) setFolder(path)
+    } catch (failure) { setError(text(failure)) }
   }
+  async function save(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const saved = await launcher().UpdateStartup(site.id, { folder, command, url })
+      setFolder(saved.folder); setCommand(saved.command); setURL(saved.url)
+      onSite(saved)
+      toast('Saved')
+    } catch (failure) { setError(text(failure)) }
+    setBusy(false)
+  }
+
+  return <>
+    <form className="form" onSubmit={save}>
+      <FolderLine id="folder" folder={folder} locked={locked} onChange={choose} />
+      <div className="line"><label htmlFor="command">Startup command</label><input className="box code" id="command" required value={command} readOnly={locked} spellCheck={false} autoComplete="off" onChange={event => setCommand(event.target.value)} /></div>
+      <div className="line"><label htmlFor="url">Runs at</label><input className="box code" id="url" required type="url" value={url} readOnly={locked} spellCheck={false} autoComplete="off" onChange={event => setURL(event.target.value)} /></div>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="after">{locked
+        ? <span className="hint">{canEdit ? 'Stop the project to change these.' : 'Restart the launcher to change these.'}</span>
+        : <button className="btn main" disabled={!dirty || busy}>Save</button>}</div>
+    </form>
+    {!locked && <p className="remove"><button className="link" onClick={onRemove}>Remove from Local Sites</button>Your files stay where they are.</p>}
+  </>
+}
+
+function Project({ site, tab, onTab, onBack, canEdit, onSite, onRemove, actions, toast, notice }) {
+  const [copied, setCopied] = useState(false)
+  const missing = isMissing(site)
+  const tone = isOn(site) ? 'on' : isBad(site) ? 'trouble' : 'rest'
+
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1400)
+    return () => clearTimeout(timer)
+  }, [copied])
+
+  async function copy() {
+    try {
+      await launcher().CopyAddress(site.address)
+      setCopied(true)
+    } catch { toast('Couldn’t copy the address') }
+  }
+
+  const lead = missing ? <><strong>{tidy(site.folder)} isn’t there any more.</strong> Show Local Sites where it went and {shown(site.address)} keeps working.</>
+    : site.state === 'failed' ? <><strong>{site.message}</strong>{/^Port \d+ is already in use/.test(site.message) && ' Quit the app that’s using it and try again, or change the port in Startup.'}</>
+    : site.state === 'starting' ? 'Starting'
+    : says(site)
+
+  return <>
+    <Bar tone={tone} onBack={onBack} />
+    {notice}
+    <Field tone={tone}>
+      <div className="title-line">
+        <h1><Address site={site} size="xl" /></h1>
+        <button className="icon" onClick={copy} aria-label={copied ? 'Address copied' : 'Copy address'} title="Copy address"><Icon name={copied ? 'done' : 'copy'} /></button>
+      </div>
+      <p className="lead" role="status">{lead}</p>
+      <div className="deeds">
+        {site.state === 'running' && <button className="btn main" onClick={() => actions.open(site)}>Open</button>}
+        {isOn(site) && <button className="btn" disabled={site.state === 'stopping'} onClick={() => actions.stop(site)}>Stop</button>}
+        {missing && <button className="btn main" disabled={!canEdit} onClick={() => actions.locate(site)}>Locate folder</button>}
+        {!missing && site.state === 'failed' && <button className="btn main" onClick={() => actions.start(site)}>Try again</button>}
+        {site.state === 'stopped' && <button className="btn main" onClick={() => actions.start(site)}>Start</button>}
+        {canEdit && !missing && ['running', 'starting', 'failed'].includes(site.state) && <Menu items={[
+          ...(site.state === 'failed' ? [] : [['Restart', () => actions.restart(site, false)]]),
+          ['Force restart', () => actions.restart(site, true)],
+        ]} />}
+      </div>
+    </Field>
+    <div className={`sheet ${tab === 'log' ? 'fill' : ''}`}>
+      <div className="tabs" role="tablist" aria-label="Project" onKeyDown={event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+        const next = tab === 'log' ? 'startup' : 'log'
+        onTab(next)
+        event.currentTarget.querySelector(`#tab-${next}`).focus()
+      }}>
+        {[['log', 'Log'], ['startup', 'Startup']].map(([id, label]) => <button key={id} id={`tab-${id}`} role="tab" aria-controls="panel" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => onTab(id)}>{label}</button>)}
+      </div>
+      <div className="panel" role="tabpanel" id="panel" aria-labelledby={`tab-${tab}`}>
+        {tab === 'log' ? <Log site={site} />
+          : <Startup key={[site.folder, site.command, site.url].join('\n')} site={site} canEdit={canEdit} onSite={onSite} onRemove={onRemove} toast={toast} />}
+      </div>
+    </div>
+  </>
+}
+
+/* ---------- import ---------- */
+function freeName(folder, sites) {
+  const base = slugify(baseName(folder)).replace(/^-|-$/g, '') || 'project'
+  const taken = name => name === 'hello' || sites.some(site => site.slug === name || site.name.toLowerCase() === name)
+  let name = base
+  for (let number = 2; taken(name); number++) name = `${base}-${number}`
+  return { name, clash: name === base ? '' : base }
+}
+
+function Import({ usingStart, draft, sites, suffix, onBack, onDone, onFolder }) {
+  const [name, setName] = useState(draft.name)
+  const [command, setCommand] = useState(draft.command)
+  const [url, setURL] = useState(draft.url)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const slug = name.replace(/^-|-$/g, '')
+  const owner = slug === 'hello' || sites.some(site => site.slug === slug || site.name.toLowerCase() === slug)
 
   async function submit(event) {
     event.preventDefault()
     setBusy(true)
     setError('')
     try {
-      const site = await launcher().ImportProject({ name, folder, command, url })
-      onImport(site)
+      onDone(await launcher().ImportProject({ name: slug, folder: draft.folder, command, url }))
     } catch (failure) {
-      setError(String(failure))
+      setError(text(failure))
       setBusy(false)
     }
   }
 
-  return <section className="screen">
-    <Button className="back-link" variant="ghost" color="gray" onClick={onBack}><ArrowLeft size={16} />Projects</Button>
-    <header className="screen-heading"><h1>Import project</h1></header>
-    <form className="fields" onSubmit={submit}>
-      <FolderField id="import-folder" folder={folder} onChoose={choose} disabled={busy} />
-      <div className="field-pair">
-        <label>Project name<TextField.Root value={name} placeholder="Use folder name" onChange={event => setName(event.target.value)} /></label>
-        <label>Local address<TextField.Root className="mono-field address-preview" value={address} placeholder="Assigned on import" readOnly /></label>
-      </div>
-      <label>Startup command<TextField.Root className="mono-field" required value={command} placeholder="npm run dev" onChange={event => setCommand(event.target.value)} /></label>
-      <label>Localhost URL<TextField.Root className="mono-field" required type="url" value={url} placeholder="http://localhost:3000" onChange={event => setURL(event.target.value)} /></label>
-      {error && <p className="error" role="alert">{error}</p>}
-      <div className="form-actions">
-        <Button type="button" variant="outline" color="gray" onClick={onBack} disabled={busy}>Cancel</Button>
-        <Button type="submit" disabled={!folder || busy}>Import project</Button>
-      </div>
-    </form>
-  </section>
-}
-
-function StartupSettings({ site, onChange, canEdit }) {
-  const [folder, setFolder] = useState(site.folder)
-  const [command, setCommand] = useState(site.command)
-  const [url, setURL] = useState(site.url)
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
-  const [error, setError] = useState('')
-  const active = ['running', 'starting', 'stopping'].includes(site.state)
-  const locked = active || !canEdit
-  const dirty = folder !== site.folder || command !== site.command || url !== site.url
-
-  async function choose() {
-    try {
-      const path = await launcher().ChooseFolder()
-      if (path) {
-        setFolder(path)
-        setMessage('')
-      }
-    } catch (failure) {
-      setError(String(failure))
-    }
-  }
-
-  async function save(event) {
-    event.preventDefault()
-    setBusy(true)
-    setError('')
-    setMessage('')
-    try {
-      const updated = await launcher().UpdateStartup(site.id, { folder, command, url })
-      setFolder(updated.folder)
-      setCommand(updated.command)
-      setURL(updated.url)
-      onChange(updated)
-      setMessage('Settings saved.')
-    } catch (failure) {
-      setError(String(failure))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return <form className="fields startup-fields" onSubmit={save}>
-    {canEdit === false ? <p className="screen-hint">Restart the Local Sites launcher, then reopen the app to edit startup settings.</p>
-      : active && <p className="screen-hint">Stop the project to change its startup settings.</p>}
-    <FolderField id="startup-folder" folder={folder} onChoose={choose} disabled={locked || busy} />
-    <label>Startup command<TextField.Root className="mono-field" required value={command} readOnly={locked} onChange={event => { setCommand(event.target.value); setMessage('') }} /></label>
-    <label>Localhost URL<TextField.Root className="mono-field" required type="url" value={url} readOnly={locked} onChange={event => { setURL(event.target.value); setMessage('') }} /></label>
-    {error && <p className="error" role="alert">{error}</p>}
-    <div className="form-actions">
-      <Button type="submit" disabled={!dirty || locked || busy}>Save settings</Button>
-      {message && <span className="screen-hint" role="status">{message}</span>}
+  return <>
+    <Bar tone="rest" onBack={onBack} />
+    <Field tone="rest">
+      <h1 className="sr">Import project</h1>
+      <label className="name-it addr xl" style={{ '--n': Math.max(10, name.length + suffix.length) }}>
+        <input autoFocus value={name} size={Math.max(1, name.length)} maxLength={48} placeholder="name" aria-label="Address" aria-describedby="name-note" form="import" required spellCheck={false} autoComplete="off" autoCapitalize="off"
+          onFocus={event => event.target.setSelectionRange(99, 99)} onChange={event => setName(slugify(event.target.value))} /><em>{suffix}</em>
+      </label>
+      <p className="lead" id="name-note" role="status">{owner ? `${slug}${suffix} is already in use. Try a different name.`
+        : draft.clash && name === draft.name ? `${draft.clash}${suffix} is taken, so this one gets its own name. Edit it if you’d like another.`
+        : `${usingStart ? 'This is what you’ll type in your browser.' : 'This is your project’s address.'} Edit it if you’d like another.`}</p>
+    </Field>
+    <div className="sheet">
+      <form className="form" id="import" onSubmit={submit}>
+        <FolderLine id="folder" folder={draft.folder} onChange={onFolder} />
+        <div className="line"><label htmlFor="command">Startup command</label><input className="box code" id="command" required value={command} placeholder="npm run dev" spellCheck={false} autoComplete="off" onChange={event => setCommand(event.target.value)} /></div>
+        <div className="line"><label htmlFor="url">Runs at</label><input className="box code" id="url" required type="url" value={url} placeholder="http://localhost:3000" spellCheck={false} autoComplete="off" onChange={event => setURL(event.target.value)} /></div>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="after"><button className="btn main" disabled={busy || !slug || owner}>Import</button><button type="button" className="btn" onClick={onBack} disabled={busy}>Cancel</button></div>
+      </form>
     </div>
-  </form>
+  </>
 }
 
-function ProjectDetail({ site, onBack, onChange, canEdit }) {
-  const [tab, setTab] = useState('overview')
-  const [logs, setLogs] = useState('')
-  const [error, setError] = useState('')
+/* ---------- first-time setup ---------- */
+const Facts = ({ title, rows }) => <><h2 className="facts-title">{title}</h2><dl className="facts">{rows.map(([name, detail]) => <div key={name}><dt>{name}</dt><dd>{detail}</dd></div>)}</dl></>
+
+const Welcome = ({ filling }) => <p className={`addr xl ${filling ? 'filling' : ''}`} style={{ '--n': 11 }}>
+  {filling ? <><span className="base">hello<em>.start</em></span><span className="ink pace" aria-hidden="true">hello<em>.start</em></span></> : <>hello<em>.start</em></>}
+</p>
+
+function Setup({ stage, error, onRun, onSkip, onImport, onDone, hasSites, onBack }) {
+  if (stage === 'working') return <><Bar tone="on" /><Field tone="on">
+    <Welcome filling />
+    <p className="lead" role="status">Enter your password when your Mac asks. Then Local Sites opens this address to check that it works.</p>
+  </Field></>
+  if (stage === 'ready') return <><Bar tone="on" /><Field tone="on">
+    <Welcome />
+    <p className="lead" role="status">Addresses work on this Mac. Try this one{hasSites ? '.' : ', or bring in your first project.'}</p>
+    <div className="deeds"><button className="btn main" onClick={() => launcher().OpenWelcome()}>Open hello.start</button>{hasSites ? <button className="btn" onClick={onDone}>Go to projects</button> : <button className="btn" onClick={onImport}>Import project</button>}</div>
+  </Field></>
+  if (stage === 'declined' || stage === 'failed') return <><Bar tone={stage === 'failed' ? 'trouble' : 'rest'} /><Field tone={stage === 'failed' ? 'trouble' : 'rest'}>
+    <h1 className="quiet">{stage === 'failed' ? 'Addresses aren’t ready' : 'Nothing was changed'}</h1>
+    <p className="lead" role="alert">{stage === 'failed' ? error : 'You can still open projects from this app. Set up addresses whenever you want to type them in a browser.'}</p>
+    <div className="deeds"><button className="btn main" onClick={onRun}>Try again</button><button className="btn" onClick={onSkip}>Continue without addresses</button></div>
+  </Field></>
+  return <>
+    <Bar tone="rest" onBack={onBack} />
+    <Field tone="rest">
+      <h1 className="quiet">Open projects by name</h1>
+      <p className="lead">Each project gets an address like shop.start that works in any browser. Your Mac asks for your password once to allow it.</p>
+      <div className="deeds"><button className="btn main" onClick={onRun}>Set up addresses</button>{!onBack && <button className="btn" onClick={onSkip}>Not now</button>}</div>
+    </Field>
+    <div className="sheet">
+      <Facts title="What this adds to your Mac" rows={[
+        ['A rule for .start names', 'Only addresses ending in .start. Everything else is untouched.'],
+        ['A small service on port 80', 'Listens on this Mac only, never your network.'],
+        ['A login item', 'So addresses still work after you restart.'],
+        ['The localsites command', 'The same projects, from your terminal.'],
+      ]} />
+      <p className="hint foot">You can remove all of it in Settings.</p>
+    </div>
+  </>
+}
+
+function Move() {
   const [busy, setBusy] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const working = busy || site.state === 'starting' || site.state === 'stopping'
+  const [error, setError] = useState('')
+  async function go() {
+    setBusy(true)
+    try { await launcher().MoveToApplications() } catch (failure) { setError(text(failure)); setBusy(false) }
+  }
+  return <><Bar tone="rest" /><Field tone="rest">
+    <h1 className="quiet">Move Local Sites to Applications</h1>
+    <p className="lead" role="status">{error || 'It’s running from a temporary place, so it would stop working later.'}</p>
+    <div className="deeds"><button className="btn main" disabled={busy} onClick={go}>{busy ? 'Moving' : 'Move and reopen'}</button></div>
+  </Field></>
+}
 
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), 1300)
-    return () => clearTimeout(timer)
-  }, [copied])
+/* ---------- settings ---------- */
+function Settings({ onBack, mac, usingStart, available, onSetUp, onTurnOff, onRestart, onUninstall, notice }) {
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [atLogin, setAtLogin] = useState(null)
+  useEffect(() => { launcher().StartsAtLogin().then(setAtLogin, () => {}) }, [])
 
-  async function action(method) {
+  async function run(name, work) {
+    setBusy(name)
+    setError('')
+    try { await work() } catch (failure) { if (text(failure) !== 'declined') setError(text(failure)) }
+    setBusy('')
+  }
+
+  return <>
+    <Bar tone="rest" onBack={onBack} />
+    {notice}
+    <Field tone="rest"><h1 className="quiet">Settings</h1></Field>
+    <div className="sheet"><div className="prefs">
+      {mac && <div className="pref">
+        <div><p id="start-label">Use .start addresses</p><p>{!available ? 'Not available with the launcher that’s running.'
+          : usingStart ? 'Type an address like shop.start in any browser to open the project.' : 'Off, so projects only open from this app.'}</p></div>
+        <button className="switch" role="switch" aria-checked={usingStart} aria-labelledby="start-label" disabled={!available || Boolean(busy)} onClick={() => usingStart ? run('domains', onTurnOff) : onSetUp()} />
+      </div>}
+      <div className="pref">
+        <div><p id="login-label">Start when you log in</p><p>Keeps addresses working after you restart your {mac ? 'Mac' : 'PC'}.</p></div>
+        <button className="switch" role="switch" aria-checked={Boolean(atLogin)} aria-labelledby="login-label" disabled={atLogin === null || Boolean(busy)} onClick={() => run('login', async () => {
+          await launcher().SetStartsAtLogin(!atLogin)
+          setAtLogin(!atLogin)
+        })} />
+      </div>
+      <div className="pref">
+        <div><p>Launcher</p><p>Runs in the background when this window is closed. Restarting it stops running projects.</p></div>
+        <button className="btn" disabled={Boolean(busy)} onClick={() => run('launcher', onRestart)}>{busy === 'launcher' ? 'Restarting' : 'Restart'}</button>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      {mac && <p className="remove"><button className="link" onClick={onUninstall}>Uninstall Local Sites</button></p>}
+    </div></div>
+  </>
+}
+
+function Uninstall({ onBack }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function go() {
     setBusy(true)
     setError('')
-    try {
-      const result = await launcher()[method](site.id)
-      if (result) onChange(result)
-    } catch (failure) {
-      setError(String(failure))
-    } finally {
+    try { await launcher().Uninstall() } catch (failure) {
+      setError(text(failure) === 'declined' ? 'Nothing was changed.' : text(failure))
       setBusy(false)
     }
   }
-
-  async function changeTab(next) {
-    setTab(next)
-    if (next !== 'logs') return
-    setError('')
-    try {
-      setLogs(await launcher().Logs(site.id))
-    } catch (failure) {
-      setError(String(failure))
-    }
-  }
-
-  async function copyAddress() {
-    try {
-      await launcher().CopyAddress(site.address)
-      setCopied(true)
-    } catch {
-      setError('Couldn’t copy the address.')
-    }
-  }
-
-  return <section className="screen">
-    <Button className="back-link" variant="ghost" color="gray" onClick={onBack}><ArrowLeft size={16} />Projects</Button>
-    <header className="screen-heading detail-heading">
-      <div>
-        <h1>{site.name}</h1>
-        <div className="address-line">
-          <code className="address">{displayAddress(site.address)}</code>
-          <Tooltip content={copied ? 'Copied' : 'Copy address'}>
-            <IconButton variant="ghost" color="gray" size="1" onClick={copyAddress} aria-label={copied ? 'Address copied' : 'Copy address'}>
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-            </IconButton>
-          </Tooltip>
-        </div>
-        <div className="detail-status"><Status site={site} /></div>
-      </div>
-      <div className="heading-actions">
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger><IconButton color="gray" variant="outline" aria-label="Project actions"><MoreHorizontal size={17} /></IconButton></DropdownMenu.Trigger>
-          <DropdownMenu.Content align="end">
-            <DropdownMenu.Item disabled={working || site.state === 'running' || site.state === 'missing'} onSelect={() => action('Start')}>Start project</DropdownMenu.Item>
-            <DropdownMenu.Item disabled={busy || ['stopped', 'stopping', 'missing'].includes(site.state)} onSelect={() => action('Stop')}>Stop project</DropdownMenu.Item>
-            <DropdownMenu.Separator />
-            <DropdownMenu.Item onSelect={() => changeTab('startup')}>Startup settings</DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu.Root>
-        {site.state === 'missing'
-          ? <Button onClick={() => changeTab('startup')}><Folder size={16} />Locate folder</Button>
-          : <Button disabled={working} onClick={() => action('OpenSite')}>Open site <ArrowUpRight size={15} /></Button>}
-      </div>
-    </header>
-    <Tabs.Root value={tab} onValueChange={changeTab}>
-      <Tabs.List aria-label="Project details"><Tabs.Trigger value="overview">Overview</Tabs.Trigger><Tabs.Trigger value="logs">Logs</Tabs.Trigger><Tabs.Trigger value="startup">Startup settings</Tabs.Trigger></Tabs.List>
-      {error && <p className="error" role="alert">{error}</p>}
-      <Tabs.Content value="overview" className="tab-page">
-        {!error && site.message && <p className="error" role="status">{site.message}</p>}
-        <section className="detail-section">
-          <h2>Services</h2>
-          <div className="service-row"><span><Globe size={17} strokeWidth={1.6} />Web app</span><span className="status"><i data-state={site.state} />{labels[site.state]}</span></div>
-        </section>
-        <section className="detail-section activity">
-          <h2>Recent activity</h2>
-          {site.lastRun ? <div className="activity-row"><span>Startup requested</span><time dateTime={new Date(site.lastRun).toISOString()}>{lastRan(site.lastRun)}</time></div> : <p className="screen-hint">No runs yet.</p>}
-        </section>
-      </Tabs.Content>
-      <Tabs.Content value="startup" className="tab-page"><StartupSettings site={site} onChange={onChange} canEdit={canEdit} /></Tabs.Content>
-      <Tabs.Content value="logs" className="tab-page">
-        <Button variant="ghost" color="gray" onClick={() => changeTab('logs')}>Refresh logs</Button>
-        <pre>{logs || 'No logs yet.'}</pre>
-      </Tabs.Content>
-    </Tabs.Root>
-  </section>
+  return <>
+    <Bar tone="rest" backTo="Settings" onBack={busy ? undefined : onBack} />
+    <Field tone="rest">
+      <h1 className="quiet">Uninstall Local Sites</h1>
+      <p className="lead" role="status">{error || 'This stops running projects and removes everything Local Sites added.'}</p>
+      <div className="deeds"><button className="btn main" disabled={busy} onClick={go}>{busy ? 'Uninstalling' : 'Uninstall'}</button><button className="btn" disabled={busy} onClick={onBack}>Cancel</button></div>
+    </Field>
+    <div className="sheet">
+      <Facts title="What goes" rows={[
+        ['The app', 'Moved to the Bin.'],
+        ['.start addresses', 'The rule, the service and the login item.'],
+        ['The localsites command', 'Removed from your terminal.'],
+        ['Project list and logs', 'Deleted. Your project folders stay where they are.'],
+      ]} />
+    </div>
+  </>
 }
 
+/* ---------- app ---------- */
 function App() {
-  const [projects, setProjects] = useState([])
-  const [screen, setScreen] = useState('projects')
-  const [id, setID] = useState(null)
-  const [connection, setConnection] = useState('')
-  const [addressPattern, setAddressPattern] = useState('')
-  const [canEditStartup, setCanEditStartup] = useState(null)
+  const [sites, setSites] = useState([])
+  const [view, setView] = useState({ screen: 'projects' })
   const [boot, setBoot] = useState('starting')
+  const [connection, setConnection] = useState('')
+  const [pattern, setPattern] = useState('')
+  const [current, setCurrent] = useState(true)
   const [attempt, setAttempt] = useState(0)
-  const site = projects.find(project => project.id === id)
+  const [mac, setMac] = useState(true)
+  const [message, setMessage] = useState(null)
+  const [setupSkipped, setSetupSkipped] = useState(() => localStorage.getItem('skip-address-setup') === 'yes')
+  const [setup, setSetup] = useState({ stage: 'ask', error: '' })
+  const sitesNow = useRef(sites)
+  sitesNow.current = sites
+  const site = sites.find(item => item.id === view.id)
+  const suffix = shown(pattern).replace('{project}', '') || '.localhost'
+  const usingStart = pattern.endsWith('.start')
+  const canSetUp = mac && current && (usingStart || pattern.endsWith('.localhost:17380'))
+
+  const toast = useCallback((words, undo) => setMessage({ words, undo }), [])
+  useEffect(() => {
+    if (!message) return
+    const timer = setTimeout(() => setMessage(null), message.undo ? 8000 : 3200)
+    return () => clearTimeout(timer)
+  }, [message])
+
+  // Animate only when something actually changes place. Most refreshes change nothing.
+  const show = useCallback(list => {
+    const next = list || []
+    const shape = items => items.map(item => item.id + item.state).join()
+    if (shape(next) === shape(sitesNow.current)) setSites(next)
+    else move(() => setSites(next))
+  }, [])
+  const showOne = useCallback(next => {
+    const now = sitesNow.current
+    show(now.some(item => item.id === next.id) ? now.map(item => item.id === next.id ? next : item) : [...now, next])
+  }, [show])
+
+  // The launcher rechecks its routing about once a second.
+  const waitForAddresses = useCallback(async on => {
+    let next = ''
+    for (let tries = 0; tries < 12; tries++) {
+      next = await launcher().AddressPattern()
+      if (next.endsWith('.start') === on) break
+      await new Promise(done => setTimeout(done, 250))
+    }
+    const list = await launcher().Projects()
+    return () => { setPattern(next); setSites(list || []) }
+  }, [])
+
+  const learn = useCallback(async list => {
+    const supported = await launcher().LauncherCurrent()
+    setCurrent(supported)
+    try {
+      setPattern(await launcher().AddressPattern())
+    } catch {
+      // Launchers from before this endpoint: read the pattern off a project.
+      const first = list?.[0]
+      setPattern(first ? first.address.replace(`//${first.slug}.`, '//{project}.') : '')
+    }
+  }, [])
 
   useEffect(() => {
     let active = true
     async function connect() {
       try {
+        const onMac = await launcher().Mac()
+        setMac(onMac)
+        document.documentElement.dataset.platform = onMac ? 'mac' : 'windows'
+        if (await launcher().NeedsMove()) return active && setBoot('move')
         const list = await launcher().Connect()
         if (!active) return
-        setProjects(list || [])
+        await learn(list)
+        if (!active) return
         setConnection('')
-        setBoot('ready')
-        try {
-          const pattern = await launcher().AddressPattern()
-          if (active) {
-            setAddressPattern(pattern)
-            setCanEditStartup(true)
-          }
-        } catch {
-          const first = list?.[0]
-          if (active) {
-            setAddressPattern(first ? first.address.replace('//' + first.slug + '.', '//{project}.') : '')
-            setCanEditStartup(false)
-          }
-        }
+        move(() => { setSites(list || []); setBoot('ready') })
       } catch (failure) {
-        if (active) {
-          setConnection(String(failure))
-          setBoot('error')
-        }
+        if (active) { setConnection(text(failure)); setBoot('error') }
       }
     }
     connect()
     return () => { active = false }
-  }, [attempt])
+  }, [attempt, learn])
 
   useEffect(() => {
     if (boot !== 'ready') return
-    let active = true
-    let timer
+    let active = true, timer
     async function refresh() {
       try {
         const list = await launcher().Projects()
-        if (active) {
-          setProjects(list || [])
-          setConnection('')
-        }
+        if (active) { show(list); setConnection('') }
       } catch {
-        if (active) setConnection('The Local Sites launcher is unavailable.')
+        if (active) setConnection('The Local Sites launcher stopped responding.')
       }
       if (active) timer = setTimeout(refresh, 1000)
     }
     timer = setTimeout(refresh, 1000)
     return () => { active = false; clearTimeout(timer) }
-  }, [boot])
+  }, [boot, show])
 
-  function retry() {
+  const go = useCallback(next => { move(() => setView(next)); document.getElementById('root').scrollTop = 0 }, [])
+  const home = useCallback(() => go({ screen: 'projects' }), [go])
+
+  useEffect(() => {
+    if (view.screen === 'projects' || (view.screen === 'setup' && setup.stage === 'working')) return
+    const keys = event => { if (event.key === 'Escape' && !event.defaultPrevented) home() }
+    document.addEventListener('keydown', keys)
+    return () => document.removeEventListener('keydown', keys)
+  }, [view.screen, setup.stage, home])
+
+  // A failed start is already explained by the project's own state, so only
+  // failures that leave no trace there need a message.
+  async function act(id, work) {
+    try {
+      showOne(await work())
+    } catch (failure) {
+      let after
+      try {
+        const list = await launcher().Projects()
+        show(list)
+        after = list?.find(item => item.id === id)
+      } catch { /* the connection notice covers this */ }
+      if (!after || !isBad(after)) toast(text(failure))
+    }
+  }
+
+  const actions = {
+    show: item => go({ screen: 'project', id: item.id, tab: 'log' }),
+    open: item => launcher().OpenSite(item.id).catch(failure => toast(text(failure))),
+    start: item => act(item.id, () => launcher().Start(item.id)),
+    stop: item => act(item.id, () => launcher().Stop(item.id)),
+    restart: (item, force) => act(item.id, () => launcher().Restart(item.id, force)),
+    locate: async item => {
+      try {
+        const folder = await launcher().ChooseFolder()
+        if (!folder) return
+        showOne(await launcher().UpdateStartup(item.id, { folder, command: item.command, url: item.url }))
+        toast(`${item.slug} is back`)
+      } catch (failure) { toast(text(failure)) }
+    },
+  }
+
+  async function chooseImport() {
+    try {
+      const folder = await launcher().ChooseFolder()
+      if (!folder) return
+      const known = sitesNow.current.find(item => item.folder === folder)
+      if (known) {
+        actions.show(known)
+        return toast('You’ve already imported this folder')
+      }
+      const found = await launcher().Detect(folder)
+      go({ screen: 'import', draft: { folder, ...freeName(folder, sitesNow.current), ...found } })
+    } catch (failure) { toast(text(failure)) }
+  }
+
+  async function remove(item) {
+    try {
+      await launcher().Remove(item.id)
+      move(() => { setView({ screen: 'projects' }); setSites(sitesNow.current.filter(other => other.id !== item.id)) })
+      toast(`Removed ${item.slug}`, async () => {
+        setMessage(null)
+        try {
+          const { name, folder, command, url } = item
+          showOne(await launcher().ImportProject({ name, folder, command, url }))
+        } catch (failure) { toast(text(failure)) }
+      })
+    } catch (failure) { toast(text(failure)) }
+  }
+
+  async function restartLauncher() {
+    const list = await launcher().RestartLauncher()
+    await learn(list)
     setConnection('')
-    setBoot('starting')
-    setCanEditStartup(null)
-    setAttempt(current => current + 1)
+    show(list)
   }
 
-  function choose(projectID) {
-    setID(projectID)
-    setScreen('detail')
+  const offerSetup = canSetUp && !usingStart && !setupSkipped
+  async function setUp() {
+    move(() => { setSetup({ stage: 'working', error: '' }); setView({ screen: 'setup' }) })
+    try {
+      await launcher().TurnOnAddresses()
+      const apply = await waitForAddresses(true)
+      move(() => { apply(); setSetup({ stage: 'ready', error: '' }) })
+    } catch (failure) {
+      const declined = text(failure) === 'declined'
+      move(() => setSetup({ stage: declined ? 'declined' : 'failed', error: declined ? '' : text(failure) }))
+    }
   }
-
-  function applySite(next) {
-    setProjects(current => current.some(item => item.id === next.id)
-      ? current.map(item => item.id === next.id ? next : item)
-      : [...current, next])
+  function skipSetup() {
+    localStorage.setItem('skip-address-setup', 'yes')
+    move(() => { setSetupSkipped(true); setSetup({ stage: 'ask', error: '' }); setView({ screen: 'projects' }) })
+    toast('You can turn this on later in Settings')
   }
+  const openSetup = () => { setSetup({ stage: 'ask', error: '' }); go({ screen: 'setup' }) }
 
-  const available = boot === 'ready' && !connection
-  const connecting = boot === 'starting'
-  return <Theme appearance="dark" accentColor="indigo" grayColor="slate">
-    <div className="desktop-shell">
-      <div className="window-drag" aria-hidden="true" />
-      <main className="desktop-content">
-        {connection && <div className="connection" role="status"><span>{connection}</span><Button variant="soft" color="gray" size="1" onClick={retry}>Reconnect</Button></div>}
-        {screen === 'projects' && <ProjectList projects={projects} onChoose={choose} onImport={() => setScreen('import')} available={available} connecting={connecting} />}
-        {screen === 'import' && <ImportProject addressPattern={addressPattern} projects={projects} onBack={() => setScreen('projects')} onImport={next => { applySite(next); choose(next.id) }} />}
-        {screen === 'detail' && site && <ProjectDetail key={id} site={site} onBack={() => setScreen('projects')} onChange={applySite} canEdit={canEditStartup} />}
-      </main>
-      <footer className="desktop-status"><span className="status"><i data-state={available ? 'running' : 'stopped'} />{connecting ? 'Connecting…' : available ? 'Local addresses on' : 'Local addresses unavailable'}</span></footer>
-    </div>
-  </Theme>
+  const notice = connection && boot === 'ready'
+    ? <div className="notice" data-tone="trouble" role="alert"><span>{connection}</span><button className="btn" onClick={() => { setBoot('starting'); setAttempt(count => count + 1) }}>Reconnect</button></div>
+    : boot === 'ready' && !current
+      ? <div className="notice" data-tone="rest" role="status"><span>An older launcher is still running. Restart it to finish the update. Running projects will stop.</span><button className="btn" onClick={() => restartLauncher().catch(failure => toast(text(failure)))}>Restart launcher</button></div>
+      : offerSetup && sites.length > 0 && view.screen === 'projects'
+        ? <div className="notice" data-tone="rest" role="status"><span>Set up addresses to open projects from any browser, like {sites[0].slug}.start.</span><span className="notice-deeds"><button className="btn" onClick={skipSetup}>Not now</button><button className="btn main" onClick={openSetup}>Set up</button></span></div>
+        : null
+
+  let screen
+  if (boot === 'move') screen = <Move />
+  else if (boot === 'ready' && (view.screen === 'setup' || (view.screen === 'projects' && !sites.length && offerSetup))) screen = <Setup {...setup} hasSites={sites.length > 0} onRun={setUp} onSkip={skipSetup} onImport={chooseImport} onDone={home} onBack={view.screen === 'setup' && (sites.length || setupSkipped) ? home : undefined} />
+  else if (boot === 'ready' && view.screen === 'uninstall') screen = <Uninstall onBack={() => go({ screen: 'settings' })} />
+  else if (boot === 'ready' && view.screen === 'project' && site) screen = <Project key={site.id} site={site} tab={view.tab} onTab={tab => setView({ ...view, tab })} onBack={home} canEdit={current} onSite={showOne} onRemove={() => remove(site)} actions={actions} toast={toast} notice={notice} />
+  else if (boot === 'ready' && view.screen === 'import') screen = <Import key={view.draft.folder} usingStart={usingStart} draft={view.draft} sites={sites} suffix={suffix} onBack={home} onFolder={chooseImport} onDone={next => move(() => { setSites([...sitesNow.current.filter(item => item.id !== next.id), next]); setView({ screen: 'project', id: next.id, tab: 'log' }) })} />
+  else if (boot === 'ready' && view.screen === 'settings') screen = <Settings onBack={home} mac={mac} usingStart={usingStart} available={canSetUp} onSetUp={openSetup} onTurnOff={async () => { await launcher().TurnOffAddresses(); move(await waitForAddresses(false)) }} onRestart={restartLauncher} onUninstall={() => go({ screen: 'uninstall' })} notice={notice} />
+  else screen = <Projects usingStart={usingStart} suffix={suffix} sites={sites} boot={boot} connection={connection} onRetry={() => { setBoot('starting'); setAttempt(count => count + 1) }} onImport={chooseImport} onSettings={() => go({ screen: 'settings' })} actions={actions} notice={notice} />
+
+  return <>
+    {screen}
+    <div className="toasts" role="status">{message && <div className="toast"><span>{message.words}</span>{message.undo && <button className="link" onClick={message.undo}>Undo</button>}</div>}</div>
+  </>
 }
 
 createRoot(document.getElementById('root')).render(<App />)

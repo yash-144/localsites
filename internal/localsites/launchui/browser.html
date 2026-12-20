@@ -2,42 +2,82 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · Local Sites</title>
+<title>{{.Name}}{{.Suffix}}</title>
 <link rel="icon" href="data:,">
 <style>
-:root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
-main { max-width: 36rem; margin: 4rem auto; padding: 0 1.25rem; }
-h1 { font-size: 1.5rem; }
+@font-face { font-family: "Mona Sans"; src: url("/.local-sites-font.woff2") format("woff2"); font-weight: 200 900; font-stretch: 75% 125%; font-display: block; }
+:root { color-scheme: light dark; }
+[data-tone="on"]      { --f: light-dark(#d3e6d4, #1f4a3b); --fi: light-dark(#14342a, #e2f4e6); --fi2: light-dark(#3f6253, #a4cbb5); }
+[data-tone="rest"]    { --f: light-dark(#eaeeeb, #2d3130); --fi: light-dark(#1a211d, #ecefed); --fi2: light-dark(#58635d, #a7b1ac); }
+[data-tone="trouble"] { --f: light-dark(#f6dcd5, #582a22); --fi: light-dark(#55190f, #fde6e0); --fi2: light-dark(#8a3c2f, #e6b1a5); }
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; display: flex; align-items: center;
+  background: var(--f); color: var(--fi2); transition: background-color .3s;
+  font: 400 15px/24px "Mona Sans", system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+}
+main { width: 100%; padding: 32px clamp(24px, 8vw, 120px) 10vh; }
+h1 {
+  position: relative; width: max-content; max-width: 100%; margin: 0; padding-bottom: .06em; color: var(--fi);
+  font-size: clamp(28px, calc(130vw / var(--n)), 112px); line-height: 1.1; font-weight: 500; font-stretch: 110%; letter-spacing: -.045em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+h1 em { font-style: normal; opacity: .55; }
+h1 .ink { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--p, 0) * 1%) 0 0); user-select: none; }
+h1 .ink:not([hidden]) + .base { opacity: .34; }
+p { margin: 16px 0 0; max-width: 60ch; }
+a, button {
+  display: inline-block; margin-top: 24px; padding: 0 14px; border: 0; border-radius: 8px; cursor: pointer;
+  background: var(--fi); color: var(--f); font: 500 13px/32px "Mona Sans", system-ui, sans-serif; text-decoration: none;
+}
+:focus-visible { outline: 2px solid var(--fi); outline-offset: 3px; }
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) { body { transition: none; } }
 </style>
-<main data-destination="{{.Destination}}">
-  <h1>{{.Title}}</h1>
+<body data-tone="{{.Tone}}">
+<main data-destination="{{.Destination}}" data-elapsed="{{.ElapsedMS}}" data-expected="{{.ExpectedMS}}">
+  <h1><span class="ink" aria-hidden="true"{{if not .Destination}} hidden{{end}}>{{.Name}}<em>{{.Suffix}}</em></span><span class="base">{{.Name}}<em>{{.Suffix}}</em></span></h1>
   <p role="status">{{.Message}}</p>
+  {{if .Suggestion}}<a href="{{.SuggestionURL}}">Open {{.Suggestion}}</a>{{end}}
+  <button type="button" onclick="location.reload()"{{if not .Retry}} hidden{{end}}>Try again</button>
 </main>
+<script>
+const main = document.querySelector("main"), title = document.querySelector("h1"), ink = document.querySelector(".ink");
+title.style.setProperty("--n", document.querySelector(".base").textContent.length);
+</script>
 {{if .Destination}}
 <script>
-const view = document.querySelector("main");
-const statusText = document.querySelector("p");
-function finishWithError(title, message) {
-  document.querySelector("h1").textContent = title;
-  statusText.textContent = message;
+// The address fills at the pace of the last start, then holds short of full until the site really answers.
+const began = performance.now() - Number(main.dataset.elapsed), expected = Number(main.dataset.expected) || 5000;
+let waiting = true;
+function fill(now) {
+  if (!waiting) return;
+  title.style.setProperty("--p", 95 * (1 - Math.exp(-2.2 * (now - began) / expected)));
+  requestAnimationFrame(fill);
+}
+requestAnimationFrame(fill);
+function fail(message) {
+  waiting = false;
+  document.body.dataset.tone = "trouble";
+  ink.hidden = true;
+  document.querySelector("p").textContent = message;
+  document.querySelector("button").hidden = false;
 }
 async function update() {
+  let status;
   try {
     const response = await fetch("/.local-sites-status", {cache:"no-store"});
     if (!response.ok) throw new Error();
-    const status = await response.json();
-    if (status.State === "running") {
-      location.replace(view.dataset.destination + location.hash);
-      return;
-    }
-    if (status.State !== "starting") {
-      finishWithError("Couldn't open the site", (status.Message || "The project stopped.") + " Open Local Sites for more details.");
-      return;
-    }
-    setTimeout(update, 350);
+    status = await response.json();
   } catch {
-    finishWithError("Local Sites is unavailable", "Open the desktop app to reconnect.");
+    return fail("The Local Sites launcher stopped responding. Open the app to start it again.");
   }
+  if (status.State === "running") {
+    waiting = false;
+    title.style.setProperty("--p", 100);
+    location.replace(main.dataset.destination + location.hash);
+  } else if (status.State === "starting") setTimeout(update, 350);
+  else fail(status.Message || "The project stopped before it was ready. Open Local Sites to see the log.");
 }
 setTimeout(update, 350);
 </script>

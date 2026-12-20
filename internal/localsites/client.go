@@ -63,6 +63,29 @@ func (c *Client) Stop(id int64) (Site, error) {
 	return site, err
 }
 
+func (c *Client) Restart(id int64, force bool) (Site, error) {
+	action := "restart"
+	if force {
+		action = "force-restart"
+	}
+	var site Site
+	err := c.request("POST", fmt.Sprintf("/projects/%d/%s", id, action), nil, &site)
+	return site, err
+}
+
+func (c *Client) Remove(id int64) error {
+	var removed bool
+	return c.request("DELETE", fmt.Sprintf("/projects/%d", id), nil, &removed)
+}
+
+// Version reports which control API the running launcher speaks. Launchers
+// older than the version endpoint return an error.
+func (c *Client) Version() (int, error) {
+	var version int
+	err := c.request("GET", "/version", nil, &version)
+	return version, err
+}
+
 func (c *Client) Logs(id int64) (string, error) {
 	var logs string
 	err := c.request("GET", fmt.Sprintf("/projects/%d/logs", id), nil, &logs)

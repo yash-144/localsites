@@ -1,18 +1,13 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"embed"
 	"errors"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
-	"syscall"
-	"time"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -21,6 +16,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"localsites/internal/localsites"
+	"localsites/internal/routing"
 )
 
 //go:embed all:frontend/dist
@@ -37,64 +33,120 @@ func (a *App) ImportProject(project localsites.Project) (localsites.Site, error)
 	return a.client.Import(project)
 }
 func (a *App) AddressPattern() (string, error) { return a.client.AddressPattern() }
+
+// TurnOnAddresses sets up .start names and proves they open before it returns.
+func (a *App) TurnOnAddresses() error {
+	binary, err := launcherPath()
+	if err != nil {
+		return err
+	}
+	return localsites.SetUp(a.client, binary, func() error { return askPermission("enable") }, func(string) {})
+}
+
+// Mac reports whether this is the Mac app, which can set up addresses.
+func (a *App) Mac() bool               { return routing.Supported }
+func (a *App) TurnOffAddresses() error { return askPermission("disable") }
+func (a *App) StartsAtLogin() bool     { return localsites.StartsAtLogin() }
+func (a *App) SetStartsAtLogin(enabled bool) error {
+	binary, err := launcherPath()
+	if err != nil {
+		return err
+	}
+	return localsites.SetStartAtLogin(binary, enabled)
+}
+func (a *App) OpenWelcome() {
+	runtime.BrowserOpenURL(a.ctx, "http://"+localsites.WelcomeName+"."+routing.Domain)
+}
+
+// NeedsMove reports whether the app runs from somewhere that won't last, such as its disk image.
+func (a *App) NeedsMove() bool {
+	binary, err := os.Executable()
+	return err == nil && localsites.Borrowed(localsites.Bundle(binary))
+}
+
+func (a *App) MoveToApplications() error {
+	binary, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	target, err := localsites.MoveToApplications(localsites.Bundle(binary))
+	if err != nil {
+		return err
+	}
+	if err := localsites.Detached("/usr/bin/open", "-n", target).Run(); err != nil {
+		return errors.New("Local Sites is in Applications now. Open it from there.")
+	}
+	runtime.Quit(a.ctx)
+	return nil
+}
+
+// Uninstall removes everything and quits. A development build outside
+// Applications is left where it is.
+func (a *App) Uninstall() error {
+	if err := localsites.Uninstall(a.client, func() error { return askPermission("disable") }); err != nil {
+		return err
+	}
+	binary, err := os.Executable()
+	if bundle := localsites.Bundle(binary); err == nil && localsites.InApplications(bundle) {
+		if err := localsites.Bin(bundle); err != nil {
+			return errors.New("Everything else is gone, but the app couldn't move itself. Drag Local Sites from Applications to the Bin.")
+		}
+	}
+	runtime.Quit(a.ctx)
+	return nil
+}
+
 func (a *App) UpdateStartup(id int64, settings localsites.StartupSettings) (localsites.Site, error) {
 	return a.client.UpdateStartup(id, settings)
 }
 func (a *App) Start(id int64) (localsites.Site, error) { return a.client.Start(id) }
 func (a *App) Stop(id int64) (localsites.Site, error)  { return a.client.Stop(id) }
-func (a *App) Logs(id int64) (string, error)           { return a.client.Logs(id) }
+func (a *App) Restart(id int64, force bool) (localsites.Site, error) {
+	return a.client.Restart(id, force)
+}
+func (a *App) Remove(id int64) error                      { return a.client.Remove(id) }
+func (a *App) Detect(folder string) localsites.Suggestion { return localsites.Detect(folder) }
+
+// LauncherCurrent reports whether the running launcher supports everything this app does.
+func (a *App) LauncherCurrent() bool {
+	version, err := a.client.Version()
+	return err == nil && version >= localsites.APIVersion
+}
+
+// RestartLauncher replaces the running launcher with the bundled one. Running projects stop.
+func (a *App) RestartLauncher() ([]localsites.Site, error) {
+	a.start.Lock()
+	defer a.start.Unlock()
+	binary, err := launcherPath()
+	if err != nil {
+		return nil, err
+	}
+	return localsites.Restart(a.client, binary)
+}
+func (a *App) Logs(id int64) (string, error) { return a.client.Logs(id) }
 
 func (a *App) Connect() ([]localsites.Site, error) {
 	a.start.Lock()
 	defer a.start.Unlock()
-
-	if sites, err := a.client.List(); err == nil {
-		return sites, nil
-	}
-	executable, err := os.Executable()
+	binary, err := launcherPath()
 	if err != nil {
 		return nil, err
 	}
-	helper := filepath.Join(filepath.Dir(executable), "..", "Resources", "localsites")
-	cmd := exec.Command(helper, "serve")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	var output bytes.Buffer
-	cmd.Stderr = &output
-	if err := cmd.Start(); err != nil {
-		return nil, errors.New("Local Sites couldn't start. Rebuild the app or start the launcher from the CLI.")
-	}
-	done := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(done)
-	}()
+	return localsites.Connect(a.client, binary)
+}
 
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	deadline := time.NewTimer(4 * time.Second)
-	defer deadline.Stop()
-	for {
-		select {
-		case <-ticker.C:
-			if sites, err := a.client.List(); err == nil {
-				return sites, nil
-			}
-		case <-done:
-			if sites, err := a.client.List(); err == nil {
-				return sites, nil
-			}
-			if message := strings.TrimSpace(output.String()); message != "" {
-				if message == "Local Sites is already running" {
-					done = nil
-					continue
-				}
-				return nil, errors.New(message)
-			}
-			return nil, errors.New("Local Sites couldn't start. Try opening it again.")
-		case <-deadline.C:
-			return nil, errors.New("Local Sites took too long to start. Try again.")
-		}
+// bundled returns a program shipped inside the app.
+func bundled(name string) (string, error) {
+	executable, err := os.Executable()
+	return filepath.Join(filepath.Dir(executable), "..", "Resources", name), err
+}
+
+func launcherPath() (string, error) {
+	if !routing.Supported {
+		executable, err := os.Executable()
+		return filepath.Join(filepath.Dir(executable), "localsites.exe"), err
 	}
+	return bundled("localsites")
 }
 
 func (a *App) CopyAddress(address string) error {
@@ -120,19 +172,27 @@ func (a *App) OpenSite(id int64) error {
 }
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == permissionFlag {
+		os.Exit(requestPermission(os.Args[2]))
+	}
 	client, err := localsites.NewClient()
 	if err != nil {
 		log.Fatal(err)
 	}
 	app := &App{client: client}
+	// Matches the page behind the first frame.
+	background := options.NewRGB(234, 238, 235)
+	if darkMode() {
+		background = options.NewRGB(45, 49, 48)
+	}
 	err = wails.Run(&options.App{
 		Title:            "Local Sites",
 		Width:            840,
 		Height:           610,
 		MinWidth:         530,
 		MinHeight:        440,
-		BackgroundColour: options.NewRGB(20, 25, 35),
-		Mac:              &mac.Options{TitleBar: mac.TitleBarHidden(), Appearance: mac.NSAppearanceNameDarkAqua},
+		BackgroundColour: background,
+		Mac:              &mac.Options{TitleBar: mac.TitleBarHiddenInset()},
 		OnStartup:        func(ctx context.Context) { app.ctx = ctx },
 		AssetServer:      &assetserver.Options{Assets: assets},
 		Bind:             []any{app},

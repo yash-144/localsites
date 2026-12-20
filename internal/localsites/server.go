@@ -8,15 +8,20 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+
+	"localsites/internal/routing"
 )
+
+// APIVersion changes when the desktop app needs a newer launcher.
+const APIVersion = 3
 
 func Serve(ctx context.Context, port int, suffix string) error {
 	ctx, shutdownLauncher := context.WithCancel(ctx)
@@ -36,6 +41,7 @@ func Serve(ctx context.Context, port int, suffix string) error {
 		return err
 	}
 	defer lock.Close()
+	go searchPath() // ready before the first project needs it
 
 	launcher, err := newLauncher(dir, suffix, strconv.Itoa(port))
 	if err != nil {
@@ -45,7 +51,7 @@ func Serve(ctx context.Context, port int, suffix string) error {
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	browser, err := net.Listen("tcp", address)
 	if err != nil {
-		if errors.Is(err, syscall.EADDRINUSE) {
+		if portTaken(err) {
 			return fmt.Errorf("Port %d is already in use. Close the app using it, then try again.", port)
 		}
 		return fmt.Errorf("could not listen on %s: %w", address, err)
@@ -54,8 +60,8 @@ func Serve(ctx context.Context, port int, suffix string) error {
 	ipv6, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)))
 	if err == nil {
 		defer ipv6.Close()
-	} else if !errors.Is(err, syscall.EAFNOSUPPORT) && !errors.Is(err, syscall.EADDRNOTAVAIL) {
-		if errors.Is(err, syscall.EADDRINUSE) {
+	} else if !noIPv6(err) {
+		if portTaken(err) {
 			return fmt.Errorf("Port %d is already in use. Close the app using it, then try again.", port)
 		}
 		return fmt.Errorf("could not listen on IPv6 loopback: %w", err)
@@ -100,6 +106,9 @@ func (l *Launcher) control(shutdown func()) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /address-pattern", func(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, l.address("{project}"))
+	})
+	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
+		sendJSON(w, APIVersion)
 	})
 	mux.HandleFunc("POST /shutdown", func(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, true)
@@ -148,6 +157,18 @@ func (l *Launcher) control(shutdown func()) http.Handler {
 		}
 		sendJSON(w, l.site(project))
 	})
+	mux.HandleFunc("DELETE /projects/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			jsonError(w, http.StatusNotFound, errors.New("Project not found"))
+			return
+		}
+		if err := l.remove(id); err != nil {
+			jsonError(w, http.StatusConflict, err)
+			return
+		}
+		sendJSON(w, true)
+	})
 	mux.HandleFunc("/projects/{id}/{action}", func(w http.ResponseWriter, r *http.Request) {
 		p, err := readProject(l.db.QueryRow("SELECT "+projectColumns+" FROM projects WHERE id = ?", r.PathValue("id")))
 		if err != nil {
@@ -169,6 +190,10 @@ func (l *Launcher) control(shutdown func()) http.Handler {
 			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 			defer cancel()
 			err = l.stop(ctx, p.ID)
+		case r.Method == "POST" && (r.PathValue("action") == "restart" || r.PathValue("action") == "force-restart"):
+			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+			defer cancel()
+			err = l.restart(ctx, p.ID, r.PathValue("action") == "force-restart")
 		default:
 			jsonError(w, http.StatusNotFound, errors.New("Project action not found"))
 			return
@@ -176,6 +201,10 @@ func (l *Launcher) control(shutdown func()) http.Handler {
 		if err != nil {
 			jsonError(w, http.StatusConflict, err)
 			return
+		}
+		// Starting a project changes its last run, so send the saved version.
+		if saved, err := readProject(l.db.QueryRow("SELECT "+projectColumns+" FROM projects WHERE id = ?", p.ID)); err == nil {
+			p = saved
 		}
 		sendJSON(w, l.site(p))
 	})
@@ -205,28 +234,57 @@ func (l *Launcher) browser(w http.ResponseWriter, r *http.Request) {
 		host = name
 	}
 	host = strings.TrimSuffix(host, ".")
-	slug, ok := strings.CutSuffix(host, "."+l.suffix)
-	if !ok || slug == "" || domainCharacters.MatchString(strings.ReplaceAll(slug, "-", "")) {
-		showPage(w, http.StatusNotFound, launchPage{Title: "Unknown local domain", Message: "Open a project address from Local Sites."})
+	if host == "local-sites.localhost" && r.URL.Path == routing.LauncherPath {
+		_, _ = io.WriteString(w, routing.LauncherMarker)
 		return
 	}
+	if r.URL.Path == fontPath {
+		w.Header().Set("Cache-Control", "max-age=86400")
+		w.Header().Set("Content-Type", "font/woff2")
+		_, _ = w.Write(launchFont)
+		return
+	}
+	slug, ok := strings.CutSuffix(host, "."+l.suffix)
+	if !ok || slug == "" || domainCharacters.MatchString(strings.ReplaceAll(slug, "-", "")) {
+		showPage(w, http.StatusNotFound, launchPage{Tone: "rest", Name: host, Message: "This isn’t a project address. Open a project from Local Sites."})
+		return
+	}
+	page := l.page(slug)
 	p, err := readProject(l.db.QueryRow("SELECT "+projectColumns+" FROM projects WHERE slug = ?", slug))
+	if errors.Is(err, sql.ErrNoRows) && slug == WelcomeName {
+		w.Header().Set(welcomeHeader, "ready")
+		page.Tone, page.Message = "on", "It works. Your projects open just like this."
+		showPage(w, http.StatusOK, page)
+		return
+	}
 	if errors.Is(err, sql.ErrNoRows) {
-		showPage(w, http.StatusNotFound, launchPage{Title: "Unknown local domain", Message: "Check the address or open a project from Local Sites."})
+		page.Tone, page.Message = "rest", "No project uses this address. Check the spelling, or import the project in Local Sites."
+		if near := l.nearest(slug); near != "" {
+			suggestion := l.page(near)
+			page.Suggestion, page.SuggestionURL = suggestion.Name+suggestion.Suffix, l.address(near)
+			page.Message = "No project uses this address. Did you mean " + page.Suggestion + "?"
+		}
+		showPage(w, http.StatusNotFound, page)
 		return
 	}
 	if err != nil {
-		showPage(w, http.StatusServiceUnavailable, launchPage{Title: "Local Sites is unavailable", Message: "Check the launcher in Local Sites."})
+		page.Tone, page.Message = "trouble", "Local Sites couldn’t read its project list. Open the app to check it."
+		showPage(w, http.StatusServiceUnavailable, page)
 		return
 	}
 	site := l.site(p)
 	if r.URL.Path == "/.local-sites-status" {
-		sendJSON(w, struct{ State, Message string }{site.State, site.Message})
+		message := site.Message
+		if message != "" {
+			message = advice(message)
+		}
+		sendJSON(w, struct{ State, Message string }{site.State, message})
 		return
 	}
 	if site.State != "running" {
 		if err := l.start(p.ID); err != nil {
-			showPage(w, http.StatusServiceUnavailable, launchPage{Title: "Couldn't open " + p.Name, Message: err.Error() + " Open Local Sites for more details."})
+			page.Tone, page.Message, page.Retry = "trouble", advice(err.Error()), true
+			showPage(w, http.StatusServiceUnavailable, page)
 			return
 		}
 		site = l.site(p)
@@ -239,15 +297,91 @@ func (l *Launcher) browser(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, destination, http.StatusFound)
 		return
 	}
-	showPage(w, http.StatusOK, launchPage{Title: "Starting " + p.Name, Message: "Waiting for the site to open…", Destination: destination})
+	if started, err := readProject(l.db.QueryRow("SELECT "+projectColumns+" FROM projects WHERE id = ?", p.ID)); err == nil {
+		page.ElapsedMS = max(0, time.Now().UnixMilli()-started.LastRun)
+	}
+	page.Tone, page.Message = "on", "Starting. Your site opens here when it’s ready."
+	page.Destination, page.ExpectedMS = destination, p.StartMS
+	showPage(w, http.StatusOK, page)
 }
 
-type launchPage struct{ Title, Message, Destination string }
+// launchPage is what the browser shows while a project isn't ready to open.
+type launchPage struct {
+	Tone                      string // on, rest or trouble
+	Name, Suffix              string
+	Message                   string
+	Destination               string
+	Suggestion, SuggestionURL string
+	Retry                     bool
+	ElapsedMS, ExpectedMS     int64
+}
+
+const fontPath = "/.local-sites-font.woff2"
 
 //go:embed launchui/browser.html
 var launchHTML string
 
+//go:embed launchui/mona-sans.woff2
+var launchFont []byte
+
 var launchTemplate = template.Must(template.New("launch").Parse(launchHTML))
+
+// page names the address without its port, which people never need to read.
+func (l *Launcher) page(slug string) launchPage {
+	suffix := strings.TrimPrefix(l.address(slug), "http://"+slug)
+	return launchPage{Name: slug, Suffix: strings.TrimSuffix(suffix, ":"+l.port)}
+}
+
+// advice turns a launcher message into what to do about it from the browser.
+func advice(message string) string {
+	message = strings.TrimSuffix(message, ".") + "."
+	if strings.HasPrefix(message, "Port ") {
+		return message + " Quit the app that’s using it, then try again."
+	}
+	if before, ok := strings.CutSuffix(message, "Check the logs."); ok {
+		return before + "Open Local Sites to see the log."
+	}
+	return message + " Open Local Sites to fix it."
+}
+
+// nearest returns the project address a mistyped one most likely meant.
+func (l *Launcher) nearest(slug string) string {
+	rows, err := l.db.Query("SELECT slug FROM projects ORDER BY slug")
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	best, limit := "", min(2, len(slug)/2)+1
+	for rows.Next() {
+		var candidate string
+		if rows.Scan(&candidate) == nil {
+			if distance := editDistance(slug, candidate); distance < limit {
+				best, limit = candidate, distance
+			}
+		}
+	}
+	return best
+}
+
+func editDistance(a, b string) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := range len(a) {
+		diagonal := row[0]
+		row[0] = i + 1
+		for j := range len(b) {
+			cost := diagonal
+			if a[i] != b[j] {
+				cost++
+			}
+			diagonal = row[j+1]
+			row[j+1] = min(cost, row[j]+1, diagonal+1)
+		}
+	}
+	return row[len(b)]
+}
 
 func showPage(w http.ResponseWriter, status int, page launchPage) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -22,6 +22,8 @@ type Project struct {
 	Command string `json:"command"`
 	URL     string `json:"url"`
 	LastRun int64  `json:"lastRun"`
+	// StartMS is how long the last successful start took, or 0 if unknown.
+	StartMS int64 `json:"startMs"`
 }
 
 type Site struct {
@@ -60,8 +62,19 @@ func openRegistry(dir string) (*sql.DB, error) {
 		folder TEXT NOT NULL UNIQUE,
 		command TEXT NOT NULL,
 		url TEXT NOT NULL,
-		last_run INTEGER NOT NULL DEFAULT 0
+		last_run INTEGER NOT NULL DEFAULT 0,
+		start_ms INTEGER NOT NULL DEFAULT 0
 	)`)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	// Registries created before start times were recorded don't have this column.
+	var recorded bool
+	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name = 'start_ms')").Scan(&recorded)
+	if err == nil && !recorded {
+		_, err = db.Exec("ALTER TABLE projects ADD COLUMN start_ms INTEGER NOT NULL DEFAULT 0")
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -71,11 +84,11 @@ func openRegistry(dir string) (*sql.DB, error) {
 
 type rowScanner interface{ Scan(...any) error }
 
-const projectColumns = "id, name, slug, folder, command, url, last_run"
+const projectColumns = "id, name, slug, folder, command, url, last_run, start_ms"
 
 func readProject(row rowScanner) (Project, error) {
 	var p Project
-	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.Folder, &p.Command, &p.URL, &p.LastRun)
+	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.Folder, &p.Command, &p.URL, &p.LastRun, &p.StartMS)
 	return p, err
 }
 
@@ -122,7 +135,7 @@ func addProject(db *sql.DB, p Project) (Project, error) {
 		if err := tx.QueryRow("SELECT COUNT(*) FROM projects WHERE slug = ? OR name = ?", p.Slug, p.Name).Scan(&taken); err != nil {
 			return p, err
 		}
-		if taken == 0 {
+		if taken == 0 && p.Slug != WelcomeName {
 			break
 		}
 	}

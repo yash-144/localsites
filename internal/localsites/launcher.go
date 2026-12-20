@@ -12,8 +12,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
+
+	"localsites/internal/routing"
 )
 
 type Launcher struct {
@@ -43,6 +44,9 @@ func newLauncher(dir, suffix, port string) (*Launcher, error) {
 }
 
 func (l *Launcher) address(slug string) string {
+	if l.suffix == "localhost" && l.port == strconv.Itoa(routing.ProjectPort) && routing.Available() {
+		return "http://" + slug + "." + routing.Domain
+	}
 	address := "http://" + slug + "." + l.suffix
 	if l.port != "80" {
 		address += ":" + l.port
@@ -122,6 +126,40 @@ func (l *Launcher) updateStartup(id int64, next StartupSettings) (Project, error
 	return p, nil
 }
 
+// remove forgets a stopped project. Its folder is left alone.
+func (l *Launcher) remove(id int64) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r := l.runs[id]; r != nil && r.cmd != nil && processGroupAlive(r.cmd.Process.Pid) {
+		return errors.New("Stop the project before removing it")
+	}
+	if _, err := l.db.Exec("DELETE FROM projects WHERE id = ?", id); err != nil {
+		return err
+	}
+	delete(l.runs, id)
+	// SQLite can reuse the id, so a later project must not inherit this log.
+	_ = os.Remove(l.logPath(id))
+	return nil
+}
+
+// restart ends the current run, then starts a new one. Force skips the graceful stop.
+func (l *Launcher) restart(ctx context.Context, id int64, force bool) error {
+	if force {
+		l.mu.Lock()
+		if r := l.runs[id]; r != nil && r.cmd != nil && processGroupAlive(r.cmd.Process.Pid) {
+			if err := signalGroup(r.cmd.Process.Pid, true); err != nil {
+				l.mu.Unlock()
+				return err
+			}
+		}
+		l.mu.Unlock()
+	}
+	if err := l.stop(ctx, id); err != nil {
+		return err
+	}
+	return l.start(id)
+}
+
 func (l *Launcher) start(id int64) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -152,7 +190,7 @@ func (l *Launcher) start(id int64) error {
 		connection.Close()
 		return l.failedStart(p.ID, "Port "+endpoint.Port()+" is already in use.")
 	}
-	if !errors.Is(err, syscall.ECONNREFUSED) {
+	if !portFree(err) {
 		return l.failedStart(p.ID, "Local Sites could not check the project's port.")
 	}
 
@@ -168,6 +206,12 @@ func (l *Launcher) start(id int64) error {
 		log.Close()
 		return l.failedStart(p.ID, "The startup command could not run.")
 	}
+	if err := adopt(cmd); err != nil {
+		_ = cmd.Process.Kill()
+		log.Close()
+		return l.failedStart(p.ID, "Local Sites could not manage the startup command.")
+	}
+	began := time.Now()
 	r := &run{cmd: cmd, exited: make(chan struct{}), state: "starting", url: p.URL}
 	l.runs[p.ID] = r
 	go func() {
@@ -176,12 +220,12 @@ func (l *Launcher) start(id int64) error {
 		l.recordExit(p.ID, r)
 		close(r.exited)
 	}()
-	if _, err := l.db.Exec("UPDATE projects SET last_run = ? WHERE id = ?", time.Now().UnixMilli(), p.ID); err != nil {
+	if _, err := l.db.Exec("UPDATE projects SET last_run = ? WHERE id = ?", began.UnixMilli(), p.ID); err != nil {
 		_ = signalGroup(cmd.Process.Pid, true)
 		r.state, r.message = "failed", "Local Sites could not save the run."
 		return errors.New(r.message)
 	}
-	go l.observe(p, r)
+	go l.observe(p, r, began)
 	return nil
 }
 
@@ -190,7 +234,7 @@ func (l *Launcher) failedStart(id int64, message string) error {
 	return errors.New(message)
 }
 
-func (l *Launcher) observe(p Project, r *run) {
+func (l *Launcher) observe(p Project, r *run, began time.Time) {
 	transport := &http.Transport{DisableKeepAlives: true}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{
@@ -230,6 +274,8 @@ func (l *Launcher) observe(p Project, r *run) {
 				l.mu.Lock()
 				if l.runs[p.ID] == r && r.state == "starting" {
 					r.state = "running"
+					// Only paces the next launch animation, so a failed write is harmless.
+					_, _ = l.db.Exec("UPDATE projects SET start_ms = ? WHERE id = ?", time.Since(began).Milliseconds(), p.ID)
 				}
 				l.mu.Unlock()
 				return
