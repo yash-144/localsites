@@ -1,0 +1,17 @@
+{
+  "name": "local-sites-desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild app.jsx --bundle --minify --loader:.html=text --define:process.env.NODE_ENV='\"production\"' --outdir=dist && cp index.html dist/index.html"
+  },
+  "dependencies": {
+    "@radix-ui/themes": "3.3.0",
+    "lucide-react": "1.94.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

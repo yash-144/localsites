@@ -1,0 +1,315 @@
+package localsites
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+)
+
+type Launcher struct {
+	db     *sql.DB
+	dir    string
+	suffix string
+	port   string
+	mu     sync.Mutex
+	runs   map[int64]*run
+	closed bool
+}
+
+type run struct {
+	cmd     *exec.Cmd
+	exited  chan struct{}
+	state   string
+	message string
+}
+
+func newLauncher(dir, suffix, port string) (*Launcher, error) {
+	db, err := openRegistry(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &Launcher{db: db, dir: dir, suffix: suffix, port: port, runs: make(map[int64]*run)}, nil
+}
+
+func (l *Launcher) site(p Project) Site {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	address := "http://" + p.Slug + "." + l.suffix
+	if l.port != "80" {
+		address += ":" + l.port
+	}
+	s := Site{Project: p, Address: address, State: "stopped"}
+	if r := l.runs[p.ID]; r != nil {
+		s.State = r.state
+		s.Message = r.message
+	} else if info, err := os.Stat(p.Folder); err != nil || !info.IsDir() {
+		s.State = "missing"
+		s.Message = "The project folder could not be found."
+	}
+	return s
+}
+
+func (l *Launcher) list() ([]Site, error) {
+	rows, err := l.db.Query("SELECT " + projectColumns + " FROM projects ORDER BY name")
+	if err != nil {
+		return nil, err
+	}
+	var projects []Project
+	for rows.Next() {
+		p, err := readProject(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		projects = append(projects, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sites := make([]Site, 0, len(projects))
+	for _, p := range projects {
+		sites = append(sites, l.site(p))
+	}
+	return sites, nil
+}
+
+func (l *Launcher) start(p Project) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return errors.New("Local Sites is closing")
+	}
+	if r := l.runs[p.ID]; r != nil {
+		if r.state == "running" || r.state == "starting" {
+			return nil
+		}
+		if r.cmd != nil && processGroupAlive(r.cmd.Process.Pid) {
+			return errors.New("The project's previous run is still active")
+		}
+	}
+	if info, err := os.Stat(p.Folder); err != nil || !info.IsDir() {
+		return l.failedStart(p.ID, "The project folder could not be found.")
+	}
+	endpoint, err := projectURL(p.URL)
+	if err != nil {
+		return err
+	}
+	connection, err := net.DialTimeout("tcp", endpoint.Host, 300*time.Millisecond)
+	if err == nil {
+		connection.Close()
+		return l.failedStart(p.ID, "Port "+endpoint.Port()+" is already in use.")
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return l.failedStart(p.ID, "Local Sites could not check the project's port.")
+	}
+
+	log, err := os.OpenFile(l.logPath(p.ID), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return l.failedStart(p.ID, "Local Sites could not open the project log.")
+	}
+	cmd := projectCommand(p)
+	writer := &limitedLog{file: log, remaining: 512 * 1024}
+	cmd.Stdout, cmd.Stderr = writer, writer
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		log.Close()
+		return l.failedStart(p.ID, "The startup command could not run.")
+	}
+	r := &run{cmd: cmd, exited: make(chan struct{}), state: "starting"}
+	l.runs[p.ID] = r
+	go func() {
+		_ = cmd.Wait()
+		log.Close()
+		l.recordExit(p.ID, r)
+		close(r.exited)
+	}()
+	if _, err := l.db.Exec("UPDATE projects SET last_run = ? WHERE id = ?", time.Now().UnixMilli(), p.ID); err != nil {
+		_ = signalGroup(cmd.Process.Pid, true)
+		r.state, r.message = "failed", "Local Sites could not save the run."
+		return errors.New(r.message)
+	}
+	go l.observe(p, r)
+	return nil
+}
+
+func (l *Launcher) failedStart(id int64, message string) error {
+	l.runs[id] = &run{state: "failed", message: message}
+	return errors.New(message)
+}
+
+func (l *Launcher) observe(p Project, r *run) {
+	transport := &http.Transport{DisableKeepAlives: true}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Timeout:       500 * time.Millisecond,
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	tick := time.NewTicker(150 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.NewTimer(30 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-r.exited:
+			return
+		case <-deadline.C:
+			l.mu.Lock()
+			if l.runs[p.ID] == r && r.state == "starting" {
+				_ = signalGroup(r.cmd.Process.Pid, false)
+				r.state, r.message = "failed", "The site didn't respond in time. Check the logs."
+			}
+			l.mu.Unlock()
+			return
+		case <-tick.C:
+			l.mu.Lock()
+			active := l.runs[p.ID] == r && r.state == "starting"
+			l.mu.Unlock()
+			if !active {
+				return
+			}
+			response, err := client.Get(p.URL)
+			if err != nil {
+				continue
+			}
+			response.Body.Close()
+			if response.StatusCode >= 200 && response.StatusCode < 400 {
+				l.mu.Lock()
+				if l.runs[p.ID] == r && r.state == "starting" {
+					r.state = "running"
+				}
+				l.mu.Unlock()
+				return
+			}
+		}
+	}
+}
+
+func (l *Launcher) recordExit(id int64, r *run) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.runs[id] != r {
+		return
+	}
+	if !processGroupAlive(r.cmd.Process.Pid) {
+		r.cmd = nil
+	}
+	switch r.state {
+	case "starting":
+		r.state, r.message = "failed", "The startup command exited. Check the logs."
+	case "running":
+		r.state, r.message = "stopped", ""
+	}
+}
+
+func (l *Launcher) stop(ctx context.Context, id int64) error {
+	l.mu.Lock()
+	r := l.runs[id]
+	if r == nil || r.cmd == nil || !processGroupAlive(r.cmd.Process.Pid) {
+		delete(l.runs, id)
+		l.mu.Unlock()
+		return nil
+	}
+	if r.state == "stopping" {
+		l.mu.Unlock()
+		return errors.New("The project is already stopping")
+	}
+	r.state, r.message = "stopping", ""
+	pid := r.cmd.Process.Pid
+	err := signalGroup(pid, false)
+	l.mu.Unlock()
+	if err == nil {
+		err = waitForGroup(ctx, pid)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err != nil {
+		r.state, r.message = "failed", "Some project processes didn't stop."
+		return errors.New(r.message)
+	}
+	delete(l.runs, id)
+	return nil
+}
+
+func waitForGroup(ctx context.Context, pid int) error {
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for processGroupAlive(pid) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+	return nil
+}
+
+func (l *Launcher) close() {
+	l.mu.Lock()
+	l.closed = true
+	var groups []int
+	for _, r := range l.runs {
+		if r.cmd != nil && processGroupAlive(r.cmd.Process.Pid) {
+			pid := r.cmd.Process.Pid
+			_ = signalGroup(pid, false)
+			groups = append(groups, pid)
+		}
+	}
+	l.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for _, pid := range groups {
+		if waitForGroup(ctx, pid) != nil {
+			_ = signalGroup(pid, true)
+		}
+	}
+	l.db.Close()
+}
+
+func (l *Launcher) logPath(id int64) string {
+	return filepath.Join(l.dir, "project-"+strconv.FormatInt(id, 10)+".log")
+}
+
+func (l *Launcher) log(id int64) (string, error) {
+	file, err := os.Open(l.logPath(id))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err == nil && info.Size() > 64*1024 {
+		_, _ = file.Seek(-64*1024, io.SeekEnd)
+	}
+	content, err := io.ReadAll(io.LimitReader(file, 64*1024))
+	return string(content), err
+}
+
+type limitedLog struct {
+	file      *os.File
+	remaining int
+}
+
+func (l *limitedLog) Write(data []byte) (int, error) {
+	size := min(len(data), l.remaining)
+	if size != 0 {
+		written, err := l.file.Write(data[:size])
+		l.remaining -= written
+		if err != nil {
+			return written, err
+		}
+	}
+	return len(data), nil
+}

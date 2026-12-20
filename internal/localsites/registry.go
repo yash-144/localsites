@@ -1,0 +1,164 @@
+package localsites
+
+import (
+	"database/sql"
+	"errors"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	_ "modernc.org/sqlite"
+)
+
+type Project struct {
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Slug    string `json:"slug"`
+	Folder  string `json:"folder"`
+	Command string `json:"command"`
+	URL     string `json:"url"`
+	LastRun int64  `json:"lastRun"`
+}
+
+type Site struct {
+	Project
+	Address string `json:"address"`
+	State   string `json:"state"`
+	Message string `json:"message,omitempty"`
+}
+
+var domainCharacters = regexp.MustCompile("[^a-z0-9]+")
+
+func DataDir() (string, error) {
+	if dir := os.Getenv("LOCAL_SITES_DATA"); dir != "" {
+		return filepath.Abs(dir)
+	}
+	dir, err := os.UserConfigDir()
+	return filepath.Join(dir, "Local Sites"), err
+}
+
+func openRegistry(dir string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", filepath.Join(dir, "projects.sqlite"))
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS projects (
+		id INTEGER PRIMARY KEY,
+		name TEXT COLLATE NOCASE NOT NULL UNIQUE,
+		slug TEXT NOT NULL UNIQUE,
+		folder TEXT NOT NULL UNIQUE,
+		command TEXT NOT NULL,
+		url TEXT NOT NULL,
+		last_run INTEGER NOT NULL DEFAULT 0
+	)`)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+type rowScanner interface{ Scan(...any) error }
+
+const projectColumns = "id, name, slug, folder, command, url, last_run"
+
+func readProject(row rowScanner) (Project, error) {
+	var p Project
+	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.Folder, &p.Command, &p.URL, &p.LastRun)
+	return p, err
+}
+
+func addProject(db *sql.DB, p Project) (Project, error) {
+	if strings.TrimSpace(p.Folder) == "" {
+		return p, errors.New("Choose a project folder")
+	}
+	p = Project{Name: p.Name, Folder: p.Folder, Command: p.Command, URL: p.URL}
+	folder, err := filepath.Abs(strings.TrimSpace(p.Folder))
+	if err != nil {
+		return p, err
+	}
+	folder, err = filepath.EvalSymlinks(folder)
+	if err != nil {
+		return p, errors.New("Choose an existing project folder")
+	}
+	info, err := os.Stat(folder)
+	if err != nil || !info.IsDir() {
+		return p, errors.New("Choose an existing project folder")
+	}
+	p.Folder = folder
+	p.Name = strings.TrimSpace(p.Name)
+	if p.Name == "" {
+		p.Name = filepath.Base(folder)
+	}
+	if slug := domainCharacters.ReplaceAllString(strings.ToLower(p.Name), "-"); len(slug) > 52 {
+		return p, errors.New("Use a shorter project name")
+	}
+	p.Command = strings.TrimSpace(p.Command)
+	if p.Command == "" {
+		return p, errors.New("Enter a startup command")
+	}
+	p.URL = strings.TrimSpace(p.URL)
+	if _, err := projectURL(p.URL); err != nil {
+		return p, err
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return p, err
+	}
+	defer tx.Rollback()
+	existing, err := readProject(tx.QueryRow("SELECT "+projectColumns+" FROM projects WHERE folder = ?", folder))
+	if err == nil {
+		return existing, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return p, err
+	}
+	base := strings.Trim(domainCharacters.ReplaceAllString(strings.ToLower(p.Name), "-"), "-")
+	if base == "" {
+		base = "project"
+	}
+	name := p.Name
+	for number := 1; ; number++ {
+		p.Slug = base
+		p.Name = name
+		if number > 1 {
+			suffix := "-" + strconv.Itoa(number)
+			p.Slug += suffix
+			p.Name += suffix
+		}
+		var taken int
+		if err := tx.QueryRow("SELECT COUNT(*) FROM projects WHERE slug = ? OR name = ?", p.Slug, p.Name).Scan(&taken); err != nil {
+			return p, err
+		}
+		if taken == 0 {
+			break
+		}
+	}
+	result, err := tx.Exec("INSERT INTO projects(name, slug, folder, command, url) VALUES(?, ?, ?, ?, ?)", p.Name, p.Slug, p.Folder, p.Command, p.URL)
+	if err != nil {
+		return p, err
+	}
+	p.ID, err = result.LastInsertId()
+	if err != nil {
+		return p, err
+	}
+	return p, tx.Commit()
+}
+
+func projectURL(value string) (*url.URL, error) {
+	u, err := url.Parse(value)
+	if err == nil && u.Scheme == "http" && u.User == nil && (u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Fragment == "" {
+		ip := net.ParseIP(u.Hostname())
+		port, portErr := strconv.Atoi(u.Port())
+		if portErr == nil && port > 0 && port <= 65535 && (u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()) {
+			return u, nil
+		}
+	}
+	return nil, errors.New("Enter a local HTTP address with a port, such as http://localhost:3000")
+}

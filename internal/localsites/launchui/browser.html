@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Local Sites</title>
+<link rel="icon" href="data:,">
+<style>
+{{.Styles}}
+* { box-sizing: border-box; }
+body { margin: 0; background: #111a2d; }
+.launch-scene { margin: 0 auto; max-width: 850px; }
+</style>
+<main class="launch-scene" data-motion="{{if .Destination}}on{{else}}off{{end}}" data-destination="{{.Destination}}">
+  {{.Mark}}
+  <div class="launch-copy">
+    <h1>{{.Title}}</h1>
+    <div class="launch-status" role="status">
+      <span class="launch-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      <p>{{.Message}}</p>
+    </div>
+  </div>
+</main>
+{{if .Destination}}
+<script>
+const view = document.querySelector("main");
+const statusText = document.querySelector("p");
+function finishWithError(title, message) {
+  view.dataset.motion = "off";
+  document.querySelector("h1").textContent = title;
+  statusText.textContent = message;
+}
+async function update() {
+  try {
+    const response = await fetch("/.local-sites-status", {cache:"no-store"});
+    if (!response.ok) throw new Error();
+    const status = await response.json();
+    if (status.State === "running") {
+      location.replace(view.dataset.destination + location.hash);
+      return;
+    }
+    if (status.State !== "starting") {
+      finishWithError("Couldn't open the site", (status.Message || "The project stopped.") + " Open Local Sites for more details.");
+      return;
+    }
+    setTimeout(update, 350);
+  } catch {
+    finishWithError("Local Sites is unavailable", "Open the desktop app to reconnect.");
+  }
+}
+setTimeout(update, 350);
+</script>
+{{end}}
+</html>
