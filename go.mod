@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/miekg/dns v1.1.74
 	github.com/wailsapp/wails/v2 v2.12.0
+	golang.org/x/mod v0.42.0
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.64.0
 )

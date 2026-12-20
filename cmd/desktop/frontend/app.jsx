@@ -481,7 +481,7 @@ function Move() {
 }
 
 /* ---------- settings ---------- */
-function Settings({ onBack, mac, usingStart, available, onSetUp, onTurnOff, onRestart, onUninstall, notice }) {
+function Settings({ onBack, mac, usingStart, available, onSetUp, onTurnOff, onRestart, onUninstall, onAbout, notice }) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [atLogin, setAtLogin] = useState(null)
@@ -529,8 +529,68 @@ function Settings({ onBack, mac, usingStart, available, onSetUp, onTurnOff, onRe
         <div><p>Launcher</p><p>Runs in the background when this window is closed. Restarting it stops running projects.</p></div>
         <button className="btn" disabled={Boolean(busy)} onClick={() => run('launcher', onRestart)}>{busy === 'launcher' ? 'Restarting' : 'Restart'}</button>
       </div>
+      <div className="pref">
+        <div><p>Local Sites</p><p>Version, release notes and updates.</p></div>
+        <button className="btn" onClick={onAbout}>About Local Sites</button>
+      </div>
       {error && <p className="error" role="alert">{error}</p>}
       {mac && <p className="remove"><button className="link" onClick={onUninstall}>Uninstall Local Sites</button></p>}
+    </div></div>
+  </>
+}
+
+function About({ mac, onBack }) {
+  const [build, setBuild] = useState(null)
+  const [update, setUpdate] = useState({ checking: false, status: '' })
+
+  useEffect(() => {
+    launcher().BuildInfo().then(setBuild, () => setBuild({}))
+  }, [])
+
+  async function check() {
+    setUpdate({ checking: true, status: 'Checking for updates…' })
+    try {
+      const version = await launcher().CheckForUpdate()
+      setUpdate({ version, status: version ? `Version ${version} is available.` : 'Local Sites is up to date.' })
+    } catch (failure) {
+      setUpdate({ status: text(failure) })
+    }
+  }
+
+  async function download() {
+    const version = update.version
+    try {
+      await launcher().DownloadUpdate(version)
+    } catch (failure) {
+      setUpdate(current => current.version === version ? { ...current, status: text(failure) } : current)
+    }
+  }
+
+  return <>
+    <Bar tone="rest" backTo="Settings" onBack={onBack} />
+    <Field tone="rest"><h1 className="quiet">About Local Sites</h1></Field>
+    <div className="sheet"><div className="prefs about">
+      <Facts title="This installation" rows={[
+        ['Version', build === null ? 'Loading…' : build.version || (build.arch ? 'Development build' : 'Unavailable')],
+        ['Platform', mac ? 'macOS' : 'Windows'],
+        ...(build?.arch ? [['Architecture', build.arch === 'amd64' ? 'x64' : build.arch]] : []),
+      ]} />
+      <div className="pref">
+        <div><p>App updates</p><p>Check GitHub for the latest Local Sites release.</p></div>
+        <button className="btn" disabled={!build?.version || update.checking} onClick={check}>Check for updates</button>
+      </div>
+      <p className="about-status" role="status">{update.status}</p>
+      {update.version && <>
+        <p>{mac ? 'Quit Local Sites, then open the downloaded disk image and replace the app in Applications.' : 'Save your work and run the downloaded installer. It closes Local Sites and stops running projects.'}</p>
+        <div className="about-links">
+          <button className="btn main" onClick={download}>Download update</button>
+          <button className="link" onClick={() => launcher().OpenReleaseNotes(update.version)}>What’s new</button>
+        </div>
+      </>}
+      <div className="about-links">
+        <button className="link" onClick={() => launcher().OpenReleaseNotes(build?.version || '')}>Release notes</button>
+        <button className="link" onClick={() => launcher().OpenWebsite()}>Local Sites website</button>
+      </div>
     </div></div>
   </>
 }
@@ -673,10 +733,14 @@ function App() {
 
   useEffect(() => {
     if (view.screen === 'projects' || (view.screen === 'setup' && setup.stage === 'working')) return
-    const keys = event => { if (event.key === 'Escape' && !event.defaultPrevented) home() }
+    const keys = event => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (view.screen === 'about') go({ screen: 'settings' })
+      else home()
+    }
     document.addEventListener('keydown', keys)
     return () => document.removeEventListener('keydown', keys)
-  }, [view.screen, setup.stage, home])
+  }, [view.screen, setup.stage, go, home])
 
   // A failed start is already explained by the project's own state, so only
   // failures that leave no trace there need a message.
@@ -789,7 +853,8 @@ function App() {
     move(() => { setSites([...sitesNow.current.filter(item => item.id !== next.id), next]); setView({ screen: 'project', id: next.id, tab: 'log' }) })
     if (usingStart) actions.open(next)
   }} />
-  else if (boot === 'ready' && view.screen === 'settings') screen = <Settings onBack={home} mac={mac} usingStart={usingStart} available={canSetUp} onSetUp={openSetup} onTurnOff={async () => { await launcher().TurnOffAddresses(); move(await waitForAddresses(false)) }} onRestart={restartLauncher} onUninstall={() => go({ screen: 'uninstall' })} notice={notice} />
+  else if (boot === 'ready' && view.screen === 'settings') screen = <Settings onBack={home} mac={mac} usingStart={usingStart} available={canSetUp} onSetUp={openSetup} onTurnOff={async () => { await launcher().TurnOffAddresses(); move(await waitForAddresses(false)) }} onRestart={restartLauncher} onUninstall={() => go({ screen: 'uninstall' })} onAbout={() => go({ screen: 'about' })} notice={notice} />
+  else if (boot === 'ready' && view.screen === 'about') screen = <About mac={mac} onBack={() => go({ screen: 'settings' })} />
   else screen = <Projects usingStart={usingStart} suffix={suffix} sites={sites} boot={boot} connection={connection} onRetry={() => { setBoot('starting'); setAttempt(count => count + 1) }} onImport={chooseImport} onSettings={() => go({ screen: 'settings' })} actions={actions} notice={notice} />
 
   return <>

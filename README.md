@@ -54,6 +54,8 @@ Browsers search for a name with an ending they don't know, such as `my-app.start
 
 If the app says an older launcher is still running, choose **Restart launcher**. Running projects stop when it restarts.
 
+Open **Settings > About Local Sites** for the installed version, release notes, and **Check for updates**. When a newer release is available, **Download update** opens the installer for your platform in your browser. Quit Local Sites before replacing the Mac app, or save your work before running the Windows installer. Your project data stays in place.
+
 The app and the launch page share one copy of Mona Sans, which is under the [SIL Open Font License](internal/localsites/launchui/mona-sans-LICENSE.txt).
 
 ## Test locally

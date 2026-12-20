@@ -25,7 +25,7 @@ export GOOS=windows CGO_ENABLED=0
 for arch in amd64 arm64; do
   mkdir "$parts/$arch"
   GOARCH=$arch go build -trimpath -ldflags "-s -w" -o "$parts/$arch/localsites.exe" ./cmd/localsites
-  GOARCH=$arch go build -trimpath -ldflags "-s -w -H windowsgui" -tags desktop,production -o "$parts/$arch/Local Sites.exe" ./cmd/desktop
+  GOARCH=$arch go build -trimpath -ldflags "-s -w -H windowsgui -X main.appVersion=$version" -tags desktop,production -o "$parts/$arch/Local Sites.exe" ./cmd/desktop
 done
 
 mkdir -p dist

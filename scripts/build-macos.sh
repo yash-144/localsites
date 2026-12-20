@@ -17,21 +17,22 @@ npm run build --prefix cmd/desktop/frontend
 
 parts=$(mktemp -d)
 trap 'rm -rf "$parts"' EXIT
+version=$(cat VERSION)
 export MACOSX_DEPLOYMENT_TARGET=13.0 CGO_ENABLED=1
-build() { # name, package, extra go flags
-  name=$1 package=$2
-  shift 2
+build() { # name, package, linker flags, extra go flags
+  name=$1 package=$2 linker=$3
+  shift 3
   for arch in $archs; do
     clang_arch=$arch
     [ "$arch" = amd64 ] && clang_arch=x86_64
-    GOOS=darwin GOARCH=$arch CC="clang -arch $clang_arch" go build -trimpath -ldflags "-s -w" "$@" -o "$parts/$name-$arch" "$package"
+    GOOS=darwin GOARCH=$arch CC="clang -arch $clang_arch" go build -trimpath -ldflags "-s -w $linker" "$@" -o "$parts/$name-$arch" "$package"
   done
   # shellcheck disable=SC2046
   lipo -create $(for arch in $archs; do echo "$parts/$name-$arch"; done) -output "$parts/$name"
 }
-build localsites ./cmd/localsites
-build localsites-router ./cmd/localsites-router
-CGO_LDFLAGS="-framework UniformTypeIdentifiers" build desktop ./cmd/desktop -tags desktop,production
+build localsites ./cmd/localsites ''
+build localsites-router ./cmd/localsites-router ''
+CGO_LDFLAGS="-framework UniformTypeIdentifiers" build desktop ./cmd/desktop "-X main.appVersion=$version" -tags desktop,production
 
 iconset="$parts/icon.iconset"
 mkdir "$iconset"
@@ -51,7 +52,6 @@ rm -f bin/localsites bin/localsites-router
 cp "$parts/localsites" "$parts/localsites-router" bin/
 cp cmd/desktop/Info.plist "$app/Contents/Info.plist"
 # macOS wants plain numbers here: 0.1.0-beta.3 becomes 0.1.0, build 0.1.0.3.
-version=$(cat VERSION)
 plutil -replace CFBundleShortVersionString -string "${version%%-*}" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$(echo "$version" | sed -E 's/-[a-z]+//')" "$app/Contents/Info.plist"
 # "-" signs without a certificate. Apple silicon needs at least that to run an app.
