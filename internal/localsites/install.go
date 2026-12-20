@@ -10,6 +10,12 @@ import (
 	"localsites/internal/routing"
 )
 
+// StartLauncherFlag makes the desktop app start the launcher and exit without a window.
+const StartLauncherFlag = "--start-launcher"
+
+// RemoveAddressesFlag makes the desktop app turn .start addresses off and exit, for the Windows uninstaller.
+const RemoveAddressesFlag = "--remove-addresses"
+
 // Connect returns the project list, starting the launcher first if it isn't running.
 func Connect(client *Client, binary string) ([]Site, error) {
 	if sites, err := client.List(); err == nil {
@@ -73,6 +79,9 @@ func Restart(client *Client, binary string) ([]Site, error) {
 func SetUp(client *Client, binary string, permit func() error, step func(string)) error {
 	if version, err := client.Version(); err != nil || version < APIVersion {
 		return errors.New("An older launcher is running. Restart it, then set up addresses.")
+	}
+	if err := routing.Preflight(); err != nil {
+		return err
 	}
 	if err := permit(); err != nil {
 		return err

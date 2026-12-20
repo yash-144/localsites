@@ -4,7 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Local Sites</title>
-  <style>html,body{margin:0;background:#eaeeeb;color-scheme:light dark}@media(prefers-color-scheme:dark){html,body{background:#2d3130}}</style>
+  <style>html{background:#eaeeeb}html[data-look="dark"]{background:#2d3130}</style>
+  <script>
+    // Runs before anything is drawn, so the window never flashes the wrong look.
+    const dark = matchMedia('(prefers-color-scheme: dark)')
+    window.applyLook = choice => {
+      if (choice) localStorage.setItem('appearance', choice)
+      else choice = localStorage.getItem('appearance') || 'system'
+      document.documentElement.dataset.look = choice === 'system' ? (dark.matches ? 'dark' : 'light') : choice
+    }
+    dark.addEventListener('change', () => applyLook())
+    applyLook()
+  </script>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>

@@ -38,7 +38,7 @@ func Forget() error {
 	if err != nil {
 		return err
 	}
-	for _, pattern := range []string{"projects.sqlite*", "project-*.log", "launcher.lock", "launcher.sock"} {
+	for _, pattern := range []string{"projects.sqlite*", "project-*.log", "launcher.lock", "launcher.sock", appearanceFile} {
 		paths, _ := filepath.Glob(filepath.Join(dir, pattern))
 		for _, path := range paths {
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

@@ -2,6 +2,7 @@ package localsites
 
 import (
 	"errors"
+	"path/filepath"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -30,7 +31,10 @@ func SetStartAtLogin(binary string, enabled bool) error {
 	}
 	defer key.Close()
 	if enabled {
-		err = key.SetStringValue(runValue, `"`+binary+`" serve -login`)
+		// The app starts the launcher without a window. Running localsites.exe
+		// directly would leave a console open, and closing it stops the launcher.
+		app := filepath.Join(filepath.Dir(binary), "Local Sites.exe")
+		err = key.SetStringValue(runValue, `"`+app+`" `+StartLauncherFlag)
 	} else if err = key.DeleteValue(runValue); errors.Is(err, registry.ErrNotExist) {
 		err = nil
 	}

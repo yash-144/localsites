@@ -8,9 +8,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,7 +21,7 @@ import (
 
 const usage = `Usage: localsites COMMAND
 
-  setup              Open projects at names like shop.start
+  setup              Open projects at names like my-app.start
   domains disable    Turn .start addresses off
   status             Show what's working
   import             Add the project in this folder
@@ -152,6 +152,9 @@ func run(args []string) error {
 			return err
 		}
 		fmt.Printf("%s  %s\n", strings.TrimPrefix(site.Address, "http://"), site.Command)
+		if strings.HasSuffix(site.Address, "."+routing.Domain) && !site.Opened {
+			fmt.Printf("\nOpen %s/ once. After that, your browser knows %s when you type it.\n", site.Address, strings.TrimPrefix(site.Address, "http://"))
+		}
 		return nil
 	case "start", "stop", "restart", "logs":
 		if len(args) != 2 {
@@ -186,7 +189,7 @@ func run(args []string) error {
 	}
 }
 
-// projectID accepts a name such as shop or shop.start, or the number from list.
+// projectID accepts a name such as my-app or my-app.start, or the number from list.
 func projectID(client *localsites.Client, value string) (int64, error) {
 	sites, err := client.List()
 	if err != nil {
@@ -201,23 +204,8 @@ func projectID(client *localsites.Client, value string) (int64, error) {
 	return 0, fmt.Errorf("No project is called %s", value)
 }
 
-// elevated runs the address helper as an administrator, asking in this terminal.
-func elevated(binary, mode string) func() error {
-	return func() error {
-		cmd := exec.Command("sudo", filepath.Join(filepath.Dir(binary), "localsites-router"), mode)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		if cmd.Run() != nil {
-			return errors.New("Nothing was changed")
-		}
-		return nil
-	}
-}
-
 func setup(client *localsites.Client, binary string) error {
-	if !routing.Supported {
-		return errors.New(".start addresses aren't available on Windows yet")
-	}
-	fmt.Println("This adds a rule for .start names, a service on port 80, a login item and the localsites command.")
+	fmt.Println(setupAdds)
 	if _, err := localsites.Connect(client, binary); err != nil {
 		return err
 	}
@@ -245,6 +233,9 @@ func status(client *localsites.Client) error {
 }
 
 func uninstall(client *localsites.Client, binary string) error {
+	if runtime.GOOS == "windows" {
+		return errors.New("To uninstall, go to Windows Settings, Apps, Installed apps")
+	}
 	fmt.Print("This stops running projects and removes the app, .start addresses, your project list and logs.\nYour project folders stay where they are. Continue? [y/N] ")
 	answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {

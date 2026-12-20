@@ -1,10 +1,10 @@
 #!/bin/sh
 # Installs or updates Local Sites from a terminal:
-#   curl -fsSL https://github.com/yash-144/localsites/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/yash-144/localsites-downloads/releases/latest/download/install.sh | sh
 set -eu
 
 # Where releases are published. LOCAL_SITES_FROM can point at another place to test.
-from=${LOCAL_SITES_FROM:-https://github.com/yash-144/localsites/releases/latest/download}
+from=${LOCAL_SITES_FROM:-https://github.com/yash-144/localsites-downloads/releases/latest/download}
 
 main() {
   [ "$(uname -s)" = Darwin ] || fail "This installer is for Mac. Windows isn't supported yet."
@@ -35,7 +35,7 @@ main() {
   fi
   echo "Installed in $applications"
   echo
-  echo "To open projects at names like shop.start, run:"
+  echo "To open projects at names like my-app.start, run:"
   echo "  \"$app/Contents/Resources/localsites\" setup"
   echo
   echo "Or open Local Sites and set up addresses there."

@@ -65,6 +65,9 @@ func darkMode() bool {
 	return exec.Command("defaults", "read", "-g", "AppleInterfaceStyle").Run() == nil
 }
 
+// webviewData only matters on Windows.
+func webviewData() string { return "" }
+
 func permissionScript(helper, mode string) string {
 	quote := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace
 	prompt := "Local Sites wants to set up .start addresses."

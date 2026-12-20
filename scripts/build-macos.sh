@@ -50,6 +50,10 @@ cp "$parts/localsites" "$parts/localsites-router" "$app/Contents/Resources/"
 rm -f bin/localsites bin/localsites-router
 cp "$parts/localsites" "$parts/localsites-router" bin/
 cp cmd/desktop/Info.plist "$app/Contents/Info.plist"
+# macOS wants plain numbers here: 0.1.0-beta.3 becomes 0.1.0, build 0.1.0.3.
+version=$(cat VERSION)
+plutil -replace CFBundleShortVersionString -string "${version%%-*}" "$app/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$(echo "$version" | sed -E 's/-[a-z]+//')" "$app/Contents/Info.plist"
 # "-" signs without a certificate. Apple silicon needs at least that to run an app.
 for item in "$app/Contents/Resources/localsites" "$app/Contents/Resources/localsites-router" "$app"; do
   codesign --force --sign "${SIGN_AS:--}" "$item"

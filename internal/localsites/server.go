@@ -21,7 +21,7 @@ import (
 )
 
 // APIVersion changes when the desktop app needs a newer launcher.
-const APIVersion = 3
+const APIVersion = 4
 
 func Serve(ctx context.Context, port int, suffix string) error {
 	ctx, shutdownLauncher := context.WithCancel(ctx)
@@ -41,6 +41,9 @@ func Serve(ctx context.Context, port int, suffix string) error {
 		return err
 	}
 	defer lock.Close()
+	if suffix == "localhost" && port == routing.ProjectPort {
+		go routing.Answer(ctx)
+	}
 	go searchPath() // ready before the first project needs it
 
 	launcher, err := newLauncher(dir, suffix, strconv.Itoa(port))
@@ -280,6 +283,10 @@ func (l *Launcher) browser(w http.ResponseWriter, r *http.Request) {
 		}
 		sendJSON(w, struct{ State, Message string }{site.State, message})
 		return
+	}
+	if !p.Opened && r.Method == "GET" && strings.HasSuffix(site.Address, "."+routing.Domain) {
+		// Only decides whether the app opens it once more, so a failed write is harmless.
+		_, _ = l.db.Exec("UPDATE projects SET opened = 1 WHERE id = ?", p.ID)
 	}
 	if site.State != "running" {
 		if err := l.start(p.ID); err != nil {

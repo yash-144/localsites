@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -100,6 +101,37 @@ func TestOpensOlderRegistry(t *testing.T) {
 		if err != nil || p.Slug != "shop" || p.LastRun != 5 {
 			t.Fatalf("%+v, %v", p, err)
 		}
+	}
+}
+
+func TestRemembersTheFirstVisit(t *testing.T) {
+	l, err := newLauncher(t.TempDir(), "start", "80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.close()
+	p, err := addProject(l.db, Project{Name: "my-app", Folder: t.TempDir(), Command: "exit 1", URL: "http://localhost:4398"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := func() bool {
+		saved, err := readProject(l.db.QueryRow("SELECT "+projectColumns+" FROM projects WHERE id = ?", p.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved.Opened
+	}
+	visit := func(method, path string) {
+		l.browser(httptest.NewRecorder(), httptest.NewRequest(method, "http://my-app.start"+path, nil))
+	}
+	visit("GET", "/.local-sites-status") // the launch page checking in, not a visit
+	visit("HEAD", "/")
+	if opened() {
+		t.Fatal("counted something that wasn't a visit")
+	}
+	visit("GET", "/")
+	if !opened() {
+		t.Fatal("forgot the visit")
 	}
 }
 

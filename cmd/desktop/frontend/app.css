@@ -18,7 +18,7 @@
   Colour  The field carries state: green is running, grey is stopped, red needs you.
 */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --sheet: #fcfdfc;
   --ink: #1a211d;
   --ink-2: #5c6761;
@@ -38,7 +38,8 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --move: cubic-bezier(.3, .9, .3, 1);
 }
-@media (prefers-color-scheme: dark) { :root {
+:root[data-look="dark"] {
+  color-scheme: dark;
   --sheet: #232625;
   --ink: #ecefed;
   --ink-2: #a0aaa5;
@@ -53,7 +54,7 @@
   --alert: #f0917f;
   --focus: #7fd0a6;
   --menu-shadow: 0 10px 30px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .1);
-} }
+}
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
@@ -223,6 +224,12 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
 .pref { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 24px; min-height: 64px; }
 .pref p + p { color: var(--ink-2); }
 .pref p:first-child { font-weight: 500; }
+.looks { display: flex; padding: 2px; border-radius: 9px; background: var(--control); }
+.looks label { position: relative; height: 26px; padding: 0 12px; border-radius: 7px; line-height: 26px; font-weight: 500; color: var(--ink-2); transition: color .12s; }
+.looks label:hover { color: var(--ink); }
+.looks input { position: absolute; inset: 0; margin: 0; opacity: 0; }
+.looks label:has(:checked) { background: var(--sheet); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .18); }
+.looks label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 .switch { width: 38px; height: 22px; border-radius: 11px; background: color-mix(in srgb, var(--ink) 22%, transparent); position: relative; transition: background-color .16s; }
 .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .18s var(--move); }
 .switch[aria-checked="true"] { background: #2c8a63; }

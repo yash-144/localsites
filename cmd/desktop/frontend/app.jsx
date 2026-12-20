@@ -193,7 +193,7 @@ function Projects({ usingStart, sites, boot, connection, onRetry, onImport, onSe
     <Field tone={tone}>
       {!sites.length ? <>
         <p className="quiet">Give your projects an address</p>
-        <p className="lead">Import a web project and open it by name, like shop{suffix}.</p>
+        <p className="lead">Import a web project and open it by name, like my-app{suffix}.</p>
         <div className="deeds"><button className="btn main" onClick={onImport}>Import project</button></div>
       </> : on.length ? <ul>{on.map(site => <Row key={site.id} site={site} actions={actions} />)}</ul>
         : q ? <p className="lead">{shown.length ? 'None of these are running.' : `No project matches “${query.trim()}”.`}</p>
@@ -393,7 +393,7 @@ function Import({ usingStart, draft, sites, suffix, onBack, onDone, onFolder }) 
         <div className="line"><label htmlFor="command">Startup command</label><input className="box code" id="command" required value={command} placeholder="npm run dev" spellCheck={false} autoComplete="off" onChange={event => setCommand(event.target.value)} /></div>
         <div className="line"><label htmlFor="url">Runs at</label><input className="box code" id="url" required type="url" value={url} placeholder="http://localhost:3000" spellCheck={false} autoComplete="off" onChange={event => setURL(event.target.value)} /></div>
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="after"><button className="btn main" disabled={busy || !slug || owner}>Import</button><button type="button" className="btn" onClick={onBack} disabled={busy}>Cancel</button></div>
+        <div className="after"><button className="btn main" disabled={busy || !slug || owner}>{usingStart ? 'Import and open' : 'Import'}</button><button type="button" className="btn" onClick={onBack} disabled={busy}>Cancel</button></div>
       </form>
     </div>
   </>
@@ -406,14 +406,14 @@ const Welcome = ({ filling }) => <p className={`addr xl ${filling ? 'filling' : 
   {filling ? <><span className="base">hello<em>.start</em></span><span className="ink pace" aria-hidden="true">hello<em>.start</em></span></> : <>hello<em>.start</em></>}
 </p>
 
-function Setup({ stage, error, onRun, onSkip, onImport, onDone, hasSites, onBack }) {
+function Setup({ mac, stage, error, onRun, onSkip, onImport, onDone, hasSites, onBack }) {
   if (stage === 'working') return <><Bar tone="on" /><Field tone="on">
     <Welcome filling />
-    <p className="lead" role="status">Enter your password when your Mac asks. Then Local Sites opens this address to check that it works.</p>
+    <p className="lead" role="status">{mac ? 'Enter your password when your Mac asks.' : 'Choose Yes when Windows asks for permission.'} Then Local Sites opens this address to check that it works.</p>
   </Field></>
   if (stage === 'ready') return <><Bar tone="on" /><Field tone="on">
     <Welcome />
-    <p className="lead" role="status">Addresses work on this Mac. Try this one{hasSites ? '.' : ', or bring in your first project.'}</p>
+    <p className="lead" role="status">Addresses work on this {mac ? 'Mac' : 'PC'}. Try this one{hasSites ? '.' : ', or bring in your first project.'}</p>
     <div className="deeds"><button className="btn main" onClick={() => launcher().OpenWelcome()}>Open hello.start</button>{hasSites ? <button className="btn" onClick={onDone}>Go to projects</button> : <button className="btn" onClick={onImport}>Import project</button>}</div>
   </Field></>
   if (stage === 'declined' || stage === 'failed') return <><Bar tone={stage === 'failed' ? 'trouble' : 'rest'} /><Field tone={stage === 'failed' ? 'trouble' : 'rest'}>
@@ -425,15 +425,20 @@ function Setup({ stage, error, onRun, onSkip, onImport, onDone, hasSites, onBack
     <Bar tone="rest" onBack={onBack} />
     <Field tone="rest">
       <h1 className="quiet">Open projects by name</h1>
-      <p className="lead">Each project gets an address like shop.start that works in any browser. Your Mac asks for your password once to allow it.</p>
+      <p className="lead">Each project gets an address like my-app.start that works in any browser. {mac ? 'Your Mac asks for your password once to allow it.' : 'Windows asks for permission once to allow it.'}</p>
       <div className="deeds"><button className="btn main" onClick={onRun}>Set up addresses</button>{!onBack && <button className="btn" onClick={onSkip}>Not now</button>}</div>
     </Field>
     <div className="sheet">
-      <Facts title="What this adds to your Mac" rows={[
+      <Facts title={`What this adds to your ${mac ? 'Mac' : 'PC'}`} rows={[
         ['A rule for .start names', 'Only addresses ending in .start. Everything else is untouched.'],
-        ['A small service on port 80', 'Listens on this Mac only, never your network.'],
-        ['A login item', 'So addresses still work after you restart.'],
-        ['The localsites command', 'The same projects, from your terminal.'],
+        ...(mac ? [
+          ['A small service on port 80', 'Listens on this Mac only, never your network.'],
+          ['A login item', 'So addresses still work after you restart.'],
+          ['The localsites command', 'The same projects, from your terminal.'],
+        ] : [
+          ['An answer for those names', 'From this PC only, while Local Sites runs in the background.'],
+          ['A startup app', 'So addresses still work after you restart.'],
+        ]),
       ]} />
       <p className="hint foot">You can remove all of it in Settings.</p>
     </div>
@@ -459,7 +464,11 @@ function Settings({ onBack, mac, usingStart, available, onSetUp, onTurnOff, onRe
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [atLogin, setAtLogin] = useState(null)
-  useEffect(() => { launcher().StartsAtLogin().then(setAtLogin, () => {}) }, [])
+  const [look, setLook] = useState('')
+  useEffect(() => {
+    launcher().StartsAtLogin().then(setAtLogin, () => {})
+    launcher().Appearance().then(setLook, () => {})
+  }, [])
 
   async function run(name, work) {
     setBusy(name)
@@ -473,11 +482,21 @@ function Settings({ onBack, mac, usingStart, available, onSetUp, onTurnOff, onRe
     {notice}
     <Field tone="rest"><h1 className="quiet">Settings</h1></Field>
     <div className="sheet"><div className="prefs">
-      {mac && <div className="pref">
+      <div className="pref">
+        <p id="look-label">Appearance</p>
+        <div className="looks" role="radiogroup" aria-labelledby="look-label">
+          {['system', 'light', 'dark'].map(name => <label key={name}><input type="radio" name="look" checked={look === name} onChange={() => run('', async () => {
+            setLook(name)
+            applyLook(name)
+            await launcher().SetAppearance(name)
+          })} />{name[0].toUpperCase() + name.slice(1)}</label>)}
+        </div>
+      </div>
+      <div className="pref">
         <div><p id="start-label">Use .start addresses</p><p>{!available ? 'Not available with the launcher that’s running.'
-          : usingStart ? 'Type an address like shop.start in any browser to open the project.' : 'Off, so projects only open from this app.'}</p></div>
+          : usingStart ? 'Type an address like my-app.start in any browser to open the project.' : 'Off, so projects only open from this app.'}</p></div>
         <button className="switch" role="switch" aria-checked={usingStart} aria-labelledby="start-label" disabled={!available || Boolean(busy)} onClick={() => usingStart ? run('domains', onTurnOff) : onSetUp()} />
-      </div>}
+      </div>
       <div className="pref">
         <div><p id="login-label">Start when you log in</p><p>Keeps addresses working after you restart your {mac ? 'Mac' : 'PC'}.</p></div>
         <button className="switch" role="switch" aria-checked={Boolean(atLogin)} aria-labelledby="login-label" disabled={atLogin === null || Boolean(busy)} onClick={() => run('login', async () => {
@@ -542,7 +561,7 @@ function App() {
   const site = sites.find(item => item.id === view.id)
   const suffix = shown(pattern).replace('{project}', '') || '.localhost'
   const usingStart = pattern.endsWith('.start')
-  const canSetUp = mac && current && (usingStart || pattern.endsWith('.localhost:17380'))
+  const canSetUp = current && (usingStart || pattern.endsWith('.localhost:17380'))
 
   const toast = useCallback((words, undo) => setMessage({ words, undo }), [])
   useEffect(() => {
@@ -590,6 +609,7 @@ function App() {
   useEffect(() => {
     let active = true
     async function connect() {
+      launcher().Appearance().then(applyLook, () => {})
       try {
         const onMac = await launcher().Mac()
         setMac(onMac)
@@ -654,7 +674,9 @@ function App() {
   const actions = {
     show: item => go({ screen: 'project', id: item.id, tab: 'log' }),
     open: item => launcher().OpenSite(item.id).catch(failure => toast(text(failure))),
-    start: item => act(item.id, () => launcher().Start(item.id)),
+    // Browsers search for a .start name until they've visited it once. Opening a
+    // project starts it anyway, so the first start goes through the browser.
+    start: item => usingStart && !item.opened ? actions.open(item) : act(item.id, () => launcher().Start(item.id)),
     stop: item => act(item.id, () => launcher().Stop(item.id)),
     restart: (item, force) => act(item.id, () => launcher().Restart(item.id, force)),
     locate: async item => {
@@ -731,10 +753,13 @@ function App() {
 
   let screen
   if (boot === 'move') screen = <Move />
-  else if (boot === 'ready' && (view.screen === 'setup' || (view.screen === 'projects' && !sites.length && offerSetup))) screen = <Setup {...setup} hasSites={sites.length > 0} onRun={setUp} onSkip={skipSetup} onImport={chooseImport} onDone={home} onBack={view.screen === 'setup' && (sites.length || setupSkipped) ? home : undefined} />
+  else if (boot === 'ready' && (view.screen === 'setup' || (view.screen === 'projects' && !sites.length && offerSetup))) screen = <Setup {...setup} mac={mac} hasSites={sites.length > 0} onRun={setUp} onSkip={skipSetup} onImport={chooseImport} onDone={home} onBack={view.screen === 'setup' && (sites.length || setupSkipped) ? home : undefined} />
   else if (boot === 'ready' && view.screen === 'uninstall') screen = <Uninstall onBack={() => go({ screen: 'settings' })} />
   else if (boot === 'ready' && view.screen === 'project' && site) screen = <Project key={site.id} site={site} tab={view.tab} onTab={tab => setView({ ...view, tab })} onBack={home} canEdit={current} onSite={showOne} onRemove={() => remove(site)} actions={actions} toast={toast} notice={notice} />
-  else if (boot === 'ready' && view.screen === 'import') screen = <Import key={view.draft.folder} usingStart={usingStart} draft={view.draft} sites={sites} suffix={suffix} onBack={home} onFolder={chooseImport} onDone={next => move(() => { setSites([...sitesNow.current.filter(item => item.id !== next.id), next]); setView({ screen: 'project', id: next.id, tab: 'log' }) })} />
+  else if (boot === 'ready' && view.screen === 'import') screen = <Import key={view.draft.folder} usingStart={usingStart} draft={view.draft} sites={sites} suffix={suffix} onBack={home} onFolder={chooseImport} onDone={next => {
+    move(() => { setSites([...sitesNow.current.filter(item => item.id !== next.id), next]); setView({ screen: 'project', id: next.id, tab: 'log' }) })
+    if (usingStart) actions.open(next)
+  }} />
   else if (boot === 'ready' && view.screen === 'settings') screen = <Settings onBack={home} mac={mac} usingStart={usingStart} available={canSetUp} onSetUp={openSetup} onTurnOff={async () => { await launcher().TurnOffAddresses(); move(await waitForAddresses(false)) }} onRestart={restartLauncher} onUninstall={() => go({ screen: 'uninstall' })} notice={notice} />
   else screen = <Projects usingStart={usingStart} suffix={suffix} sites={sites} boot={boot} connection={connection} onRetry={() => { setBoot('starting'); setAttempt(count => count + 1) }} onImport={chooseImport} onSettings={() => go({ screen: 'settings' })} actions={actions} notice={notice} />
 

@@ -46,8 +46,11 @@ const launchPlist = `<?xml version="1.0" encoding="UTF-8"?>
 </dict></plist>
 `
 
-// Supported reports whether this platform can use .start addresses.
-const Supported = true
+// Answer has nothing to do on a Mac, where a system service answers instead.
+func Answer(context.Context) {}
+
+// Preflight has nothing to check yet. Setup does, once it has the access it needs.
+func Preflight() error { return nil }
 
 func ServicePlist() string { return fmt.Sprintf(launchPlist, DNSPort, DNSPort) }
 

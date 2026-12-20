@@ -7,12 +7,14 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"sync"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"localsites/internal/localsites"
@@ -43,8 +45,8 @@ func (a *App) TurnOnAddresses() error {
 	return localsites.SetUp(a.client, binary, func() error { return askPermission("enable") }, func(string) {})
 }
 
-// Mac reports whether this is the Mac app, which can set up addresses.
-func (a *App) Mac() bool               { return routing.Supported }
+// Mac reports whether this is the Mac app rather than the Windows one.
+func (a *App) Mac() bool               { return goruntime.GOOS == "darwin" }
 func (a *App) TurnOffAddresses() error { return askPermission("disable") }
 func (a *App) StartsAtLogin() bool     { return localsites.StartsAtLogin() }
 func (a *App) SetStartsAtLogin(enabled bool) error {
@@ -142,7 +144,7 @@ func bundled(name string) (string, error) {
 }
 
 func launcherPath() (string, error) {
-	if !routing.Supported {
+	if goruntime.GOOS == "windows" {
 		executable, err := os.Executable()
 		return filepath.Join(filepath.Dir(executable), "localsites.exe"), err
 	}
@@ -171,6 +173,43 @@ func (a *App) OpenSite(id int64) error {
 	return nil
 }
 
+// Appearance is system, light or dark.
+func (a *App) Appearance() string { return localsites.Appearance() }
+
+// SetAppearance saves the look and applies it to the parts of the window the
+// page can't reach. That's the title bar on Windows, and nothing on a Mac.
+func (a *App) SetAppearance(look string) error {
+	if err := localsites.SetAppearance(look); err != nil {
+		return err
+	}
+	switch look {
+	case "light":
+		runtime.WindowSetLightTheme(a.ctx)
+	case "dark":
+		runtime.WindowSetDarkTheme(a.ctx)
+	default:
+		runtime.WindowSetSystemDefaultTheme(a.ctx)
+	}
+	return nil
+}
+
+// windowsLook matches the title bar to the app's own colours. Windows 10 only
+// supports plain light and dark ones.
+func windowsLook(look string) *windows.Options {
+	theme := map[string]windows.Theme{"light": windows.Light, "dark": windows.Dark}[look] // system when absent
+	light, dark := windows.RGB(234, 238, 235), windows.RGB(45, 49, 48)
+	return &windows.Options{
+		WebviewUserDataPath: webviewData(),
+		Theme:               theme,
+		CustomTheme: &windows.ThemeSettings{
+			LightModeTitleBar: light, LightModeTitleBarInactive: light, LightModeBorder: windows.RGB(200, 207, 203), LightModeBorderInactive: windows.RGB(213, 219, 215),
+			LightModeTitleText: windows.RGB(26, 33, 29), LightModeTitleTextInactive: windows.RGB(88, 99, 93),
+			DarkModeTitleBar: dark, DarkModeTitleBarInactive: dark, DarkModeBorder: windows.RGB(70, 76, 74), DarkModeBorderInactive: windows.RGB(58, 63, 61),
+			DarkModeTitleText: windows.RGB(236, 239, 237), DarkModeTitleTextInactive: windows.RGB(167, 177, 172),
+		},
+	}
+}
+
 func main() {
 	if len(os.Args) == 3 && os.Args[1] == permissionFlag {
 		os.Exit(requestPermission(os.Args[2]))
@@ -179,10 +218,27 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if len(os.Args) == 2 && os.Args[1] == localsites.StartLauncherFlag {
+		binary, err := launcherPath()
+		if err == nil {
+			_, err = localsites.Connect(client, binary)
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == localsites.RemoveAddressesFlag {
+		if routing.Installed() && askPermission("disable") != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	app := &App{client: client}
 	// Matches the page behind the first frame.
 	background := options.NewRGB(234, 238, 235)
-	if darkMode() {
+	look := localsites.Appearance()
+	if look == "dark" || look == "system" && darkMode() {
 		background = options.NewRGB(45, 49, 48)
 	}
 	err = wails.Run(&options.App{
@@ -193,6 +249,7 @@ func main() {
 		MinHeight:        440,
 		BackgroundColour: background,
 		Mac:              &mac.Options{TitleBar: mac.TitleBarHiddenInset()},
+		Windows:          windowsLook(look),
 		OnStartup:        func(ctx context.Context) { app.ctx = ctx },
 		AssetServer:      &assetserver.Options{Assets: assets},
 		Bind:             []any{app},

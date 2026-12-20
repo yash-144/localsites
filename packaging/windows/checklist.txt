@@ -1,0 +1,41 @@
+Local Sites for Windows: test checklist
+
+New in this version: addresses like http://my-app.start
+Note the first step that fails and the message it shows.
+
+Set up
+  1. Install over the version you have. Your projects are still listed.
+  2. Choose Set up, then Set up addresses. Choose No when Windows asks.
+     It says nothing was changed.
+  3. Choose Try again, then Yes. It finishes on hello.start.
+  4. Choose Open hello.start. Your browser shows "It works".
+
+Use it
+  5. With a project stopped, type http://YOUR-PROJECT.start in Edge and Chrome.
+     It starts and opens.
+  6. Type a name with a typo. It suggests the right one.
+  7. Start, Stop, Restart and the Log tab still work.
+
+New in this version
+  - The title bar shows the Local Sites icon.
+  - Settings, Appearance: try Light, Dark and System. The title bar follows.
+    Close and reopen the app. It keeps your choice.
+  - Import a project. It opens in your browser by itself. Close that tab and
+    type just the name, like my-app.start. It opens instead of searching.
+
+Restart
+  8. Restart the PC. No black window appears. Before opening Local Sites,
+     visit http://hello.start. It works.
+  9. If you use a VPN or Docker, turn it on and repeat step 5.
+
+Turn it off
+ 10. In Settings, turn off "Use .start addresses". Projects still open
+     from the app. Turn it back on.
+ 11. Uninstall from Windows Settings, Apps, Installed apps. Windows asks
+     for permission once. Afterwards http://hello.start no longer opens,
+     and normal websites do.
+
+If something fails, open PowerShell and send what this prints:
+  & "$env:LOCALAPPDATA\Programs\Local Sites\localsites.exe" status
+
+Project logs are in %AppData%\Local Sites

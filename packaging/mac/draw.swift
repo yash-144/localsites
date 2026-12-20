@@ -72,3 +72,17 @@ func background(_ scale: Int) -> Data {
 }
 try! background(1).write(to: root.appendingPathComponent("background.png"))
 try! background(2).write(to: root.appendingPathComponent("background@2x.png"))
+
+// The picture beside the Windows installer's text, at twice its usual size.
+let side = image(328, 628, points: NSSize(width: 328, height: 628)) {
+    color(0xd3e6d4).setFill()
+    NSRect(x: 0, y: 0, width: 328, height: 628).fill()
+    let name = NSMutableAttributedString(string: "my-app", attributes: [.foregroundColor: color(0x14342a)])
+    name.append(NSAttributedString(string: ".start", attributes: [.foregroundColor: color(0x14342a, 0.5)]))
+    name.addAttributes([.font: mona(96, weight: 500, width: 110), .kern: -4], range: NSRange(location: 0, length: name.length))
+    let context = NSGraphicsContext.current!.cgContext
+    context.translateBy(x: 250, y: 22)
+    context.rotate(by: .pi / 2)
+    name.draw(at: NSPoint(x: 0, y: -30))
+}
+try! side.write(to: root.appendingPathComponent("../windows/side.png"))
