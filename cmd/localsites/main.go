@@ -15,24 +15,36 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/pkg/browser"
+
 	"localsites/internal/localsites"
 	"localsites/internal/routing"
 )
 
-const usage = `Usage: localsites COMMAND
+var appVersion = "dev"
 
-  setup              Open projects at names like my-app.start
-  domains disable    Turn .start addresses off
-  status             Show what's working
-  import             Add the project in this folder
-  list               List projects as JSON
+const usage = `Usage: localsites COMMAND [OPTIONS]
+
+  import [OPTIONS]   Add a project (defaults to the current folder)
+  list               List projects and their status as JSON
+  open NAME          Open a project's local address in your browser
   start NAME         Start a project
   stop NAME          Stop a project
   restart NAME       Restart a project
   logs NAME          Print a project's log
+  edit NAME OPTIONS  Change a stopped project's folder, command, or URL
+  remove NAME        Remove a stopped project from Local Sites
+  status             Show launcher and address setup status
+  setup              Enable .start addresses and start at sign-in
+  domains ACTION     Show, enable, or disable .start addresses
+  restart-launcher   Restart the launcher and stop running projects
   quit               Stop the launcher and running projects
-  serve              Run the launcher here
+  serve [OPTIONS]    Run the launcher in the foreground
   uninstall          Remove Local Sites
+  version            Show the installed version
+
+NAME can be a project slug, address, or numeric ID from list.
+Run localsites import --help or localsites edit --help for options.
 `
 
 func main() {
@@ -47,161 +59,188 @@ func run(args []string) error {
 		fmt.Print(usage)
 		return nil
 	}
-	if args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+	command, options := args[0], args[1:]
+	if command == "help" || command == "-h" || command == "--help" {
 		fmt.Print(usage)
 		return nil
 	}
-	if args[0] == "serve" {
-		flags := flag.NewFlagSet("serve", flag.ContinueOnError)
-		port := flags.Int("port", 0, "browser listener port (default 17380)")
-		suffix := flags.String("suffix", "localhost", "browser domain suffix")
-		login := flags.Bool("login", false, "exit quietly if a launcher is already running")
-		if err := flags.Parse(args[1:]); err != nil {
-			return err
+	switch command {
+	case "version", "--version":
+		if len(options) != 0 {
+			return errors.New("Usage: localsites version")
 		}
-		if *port == 0 {
-			*port = routing.ProjectPort
-			if value := os.Getenv("LOCAL_SITES_PORT"); value != "" {
-				var err error
-				*port, err = strconv.Atoi(value)
-				if err != nil || *port < 1 || *port > 65535 {
-					return errors.New("LOCAL_SITES_PORT must be a port between 1 and 65535")
-				}
-			}
+		fmt.Println(appVersion)
+		return nil
+	case "serve":
+		return serve(options)
+	case "domains":
+		if len(options) != 1 {
+			return errors.New("Usage: localsites domains status | enable | disable")
 		}
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer cancel()
-		err := localsites.Serve(ctx, *port, *suffix)
-		if *login && errors.Is(err, localsites.ErrRunning) {
-			return nil // a failure would make the system keep retrying
+		switch options[0] {
+		case "status":
+			command = "status"
+		case "enable":
+			command = "setup"
+		case "disable":
+			command = "disable-domains"
+		default:
+			return errors.New("Usage: localsites domains status | enable | disable")
 		}
-		return err
+	case "import", "edit":
+		return configureProject(command, options)
+	case "open", "start", "stop", "restart", "logs", "remove":
+		if len(options) != 1 || strings.HasPrefix(options[0], "-") {
+			return fmt.Errorf("Usage: localsites %s NAME", command)
+		}
+		return projectAction(command, options[0])
+	case "status", "setup", "uninstall", "quit", "list", "restart-launcher":
+		if len(options) != 0 {
+			return fmt.Errorf("Usage: localsites %s", command)
+		}
+	default:
+		return fmt.Errorf("Unknown command %q. Run localsites help to see them all.", command)
 	}
+
 	client, err := localsites.NewClient()
 	if err != nil {
 		return err
 	}
-	binary, err := os.Executable()
+	switch command {
+	case "status":
+		return status(client)
+	case "quit":
+		return client.Shutdown()
+	}
+	binary, err := executable()
 	if err != nil {
 		return err
 	}
-	if binary, err = filepath.EvalSymlinks(binary); err != nil {
-		return err
-	}
-	encoder := json.NewEncoder(os.Stdout)
-	switch args[0] {
+	switch command {
 	case "setup":
 		return setup(client, binary)
-	case "status":
-		return status(client)
+	case "disable-domains":
+		return elevated(binary, "disable")()
 	case "uninstall":
 		return uninstall(client, binary)
-	case "domains":
-		if len(args) == 2 {
-			switch args[1] {
-			case "status":
-				return status(client)
-			case "enable":
-				return setup(client, binary)
-			case "disable":
-				return elevated(binary, "disable")()
-			}
-		}
-		return errors.New("Usage: localsites domains status | enable | disable")
-	case "quit":
-		return client.Shutdown()
-	case "list":
-		sites, err := client.List()
+	case "restart-launcher":
+		_, err := localsites.Restart(client, binary)
+		return err
+	default: // list
+		sites, err := localsites.Connect(client, binary)
 		if err != nil {
 			return err
 		}
-		return encoder.Encode(sites)
-	case "import":
-		flags := flag.NewFlagSet("import", flag.ContinueOnError)
-		var project localsites.Project
-		flags.StringVar(&project.Name, "name", "", "project name")
-		flags.StringVar(&project.Folder, "folder", "", "project folder")
-		flags.StringVar(&project.Command, "command", "", "startup command")
-		flags.StringVar(&project.URL, "url", "", "local HTTP address")
-		if err := flags.Parse(args[1:]); err != nil {
-			return err
-		}
-		if project.Folder == "" {
-			if project.Folder, err = os.Getwd(); err != nil {
-				return err
-			}
-		}
-		if project.Folder, err = filepath.Abs(project.Folder); err != nil {
-			return err
-		}
-		found := localsites.Detect(project.Folder)
-		if project.Command == "" {
-			project.Command = found.Command
-		}
-		if project.URL == "" {
-			project.URL = found.URL
-		}
-		if project.Command == "" || project.URL == "" {
-			return errors.New("Couldn't tell how this project starts. Add -command and -url, for example:\n  localsites import -command \"npm run dev\" -url http://localhost:3000")
-		}
-		if _, err := localsites.Connect(client, binary); err != nil {
-			return err
-		}
-		site, err := client.Import(project)
-		if err != nil {
-			return err
-		}
-		fmt.Printf("%s  %s\n", strings.TrimPrefix(site.Address, "http://"), site.Command)
-		if strings.HasSuffix(site.Address, "."+routing.Domain) && !site.Opened {
-			fmt.Printf("\nOpen %s/ once. After that, your browser knows %s when you type it.\n", site.Address, strings.TrimPrefix(site.Address, "http://"))
-		}
-		return nil
-	case "start", "stop", "restart", "logs":
-		if len(args) != 2 {
-			return fmt.Errorf("Usage: localsites %s NAME", args[0])
-		}
-		id, err := projectID(client, args[1])
-		if err != nil {
-			return err
-		}
-		if args[0] == "logs" {
-			logs, err := client.Logs(id)
-			if err != nil {
-				return err
-			}
-			fmt.Print(logs)
-			return nil
-		}
-		action := client.Start
-		switch args[0] {
-		case "stop":
-			action = client.Stop
-		case "restart":
-			action = func(id int64) (localsites.Site, error) { return client.Restart(id, false) }
-		}
-		site, err := action(id)
-		if err != nil {
-			return err
-		}
-		return encoder.Encode(site)
-	default:
-		return fmt.Errorf("Unknown command %q. Run localsites help to see them all.", args[0])
+		return printJSON(sites)
 	}
 }
 
-// projectID accepts a name such as my-app or my-app.start, or the number from list.
-func projectID(client *localsites.Client, value string) (int64, error) {
-	sites, err := client.List()
-	if err != nil {
-		return 0, err
+func serve(args []string) error {
+	flags := flag.NewFlagSet("localsites serve", flag.ContinueOnError)
+	port := flags.Int("port", 0, "browser listener port (defaults to LOCAL_SITES_PORT or 17380)")
+	suffix := flags.String("suffix", "localhost", "browser domain suffix")
+	login := flags.Bool("login", false, "exit quietly if a launcher is already running")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
 	}
-	name, _, _ := strings.Cut(strings.ToLower(value), ".")
-	for _, site := range sites {
-		if site.Slug == name || strconv.FormatInt(site.ID, 10) == value {
-			return site.ID, nil
+	if flags.NArg() != 0 {
+		return errors.New("Usage: localsites serve [OPTIONS]")
+	}
+	if *port == 0 {
+		*port = routing.ProjectPort
+		if value := os.Getenv("LOCAL_SITES_PORT"); value != "" {
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 1 || n > 65535 {
+				return errors.New("LOCAL_SITES_PORT must be a port between 1 and 65535")
+			}
+			*port = n
 		}
 	}
-	return 0, fmt.Errorf("No project is called %s", value)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	err := localsites.Serve(ctx, *port, *suffix)
+	if *login && errors.Is(err, localsites.ErrRunning) {
+		return nil // a failure would make the system keep retrying
+	}
+	return err
+}
+
+func executable() (string, error) {
+	path, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(path)
+}
+
+func connect() (*localsites.Client, []localsites.Site, error) {
+	client, err := localsites.NewClient()
+	if err != nil {
+		return nil, nil, err
+	}
+	binary, err := executable()
+	if err != nil {
+		return nil, nil, err
+	}
+	sites, err := localsites.Connect(client, binary)
+	return client, sites, err
+}
+
+func findProject(sites []localsites.Site, value string) (localsites.Site, error) {
+	target := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(value), "http://"), "/")
+	for _, site := range sites {
+		if strconv.FormatInt(site.ID, 10) == value {
+			return site, nil
+		}
+	}
+	for _, site := range sites {
+		address := strings.TrimPrefix(site.Address, "http://")
+		if site.Slug == target || site.Slug+"."+routing.Domain == target || address == target {
+			return site, nil
+		}
+	}
+	return localsites.Site{}, fmt.Errorf("No project matches %q. Run localsites list to see projects.", value)
+}
+
+func projectAction(command, name string) error {
+	client, sites, err := connect()
+	if err != nil {
+		return err
+	}
+	site, err := findProject(sites, name)
+	if err != nil {
+		return err
+	}
+	switch command {
+	case "open":
+		return browser.OpenURL(site.Address)
+	case "logs":
+		logs, err := client.Logs(site.ID)
+		if err != nil {
+			return err
+		}
+		fmt.Print(logs)
+		return nil
+	case "remove":
+		return client.Remove(site.ID)
+	case "start":
+		site, err = client.Start(site.ID)
+	case "stop":
+		site, err = client.Stop(site.ID)
+	case "restart":
+		site, err = client.Restart(site.ID, false)
+	}
+	if err != nil {
+		return err
+	}
+	return printJSON(site)
+}
+
+func printJSON(value any) error {
+	return json.NewEncoder(os.Stdout).Encode(value)
 }
 
 func setup(client *localsites.Client, binary string) error {
@@ -219,7 +258,7 @@ func setup(client *localsites.Client, binary string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("\nOpen Local Sites and choose Import project.")
+	fmt.Println("\nRun localsites import in a project folder to add it.")
 	return nil
 }
 
@@ -232,7 +271,7 @@ func status(client *localsites.Client) error {
 		}
 	}
 	sites, err := client.List()
-	show(err == nil, fmt.Sprintf("Launcher, with %d projects", len(sites)), "Launcher. Open Local Sites to start it.")
+	show(err == nil, fmt.Sprintf("Launcher, with %d projects", len(sites)), "Launcher. Run localsites list to start it.")
 	show(routing.Enabled(), ".start addresses", ".start addresses. Run: localsites setup")
 	show(localsites.StartsAtLogin(), "Starts when you log in", "Doesn't start when you log in. Run: localsites setup")
 	return nil

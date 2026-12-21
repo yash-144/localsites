@@ -6,7 +6,7 @@ Local Sites starts a local web project when you visit its address. The desktop a
 
 Local Sites needs macOS 13 or later, on Apple silicon or Intel.
 
-Download `LocalSites.dmg` from the [release page](https://github.com/yash-144/localsites-downloads/releases/latest). Open it, drag Local Sites to Applications and open the copy there. This beta isn’t notarized. If macOS can’t verify the developer, [review Apple’s guidance](https://support.apple.com/en-us/102445) before deciding whether to open it.
+Download `LocalSites.dmg`, open it, and drag Local Sites to Applications. Open the copy there. This beta isn’t notarized. If macOS can’t verify the developer, review Apple’s guidance before deciding whether to open it. [Download for Mac](https://github.com/yash-144/localsites/releases/latest/download/LocalSites.dmg) · [Apple’s guidance](https://support.apple.com/en-us/102445)
 
 You can also install the same desktop app from Terminal. Review [the installer](https://localsites.yashgoel.tech/install.sh) before running it.
 
@@ -18,7 +18,40 @@ When you first open it, the app offers to set up `.start` addresses. To remove e
 
 ## Install on Windows
 
-Download `LocalSitesSetup.exe` for 64-bit Windows 10 or 11. This beta is unsigned. If Windows warns you, verify the source before continuing. Save your work before updating because the installer stops running projects. Setup installs for your account only. The app asks for permission once, when you set up `.start` addresses. To remove it, go to **Settings > Apps > Installed apps**.
+Download `LocalSitesSetup.exe` for 64-bit Windows 10 or 11. This beta is unsigned. If Windows warns you, verify the source before continuing. Save your work before updating because the installer stops running projects. Setup installs for your account only. The app asks for permission once, when you set up `.start` addresses. To remove it, go to **Settings > Apps > Installed apps**. [Download for Windows](https://github.com/yash-144/localsites/releases/latest/download/LocalSitesSetup.exe)
+
+## Command line
+
+Both desktop installers include the `localsites` command. It shares the desktop app’s projects, logs, and launcher. You can use it while the app window is closed.
+
+On Mac, add the app’s command directory to your shell’s PATH. Use `$HOME/Applications` in the path if the Terminal installer put the app there.
+
+```sh
+export PATH="/Applications/Local Sites.app/Contents/Resources:$PATH"
+localsites --help
+```
+
+On Windows, run this in PowerShell.
+
+```powershell
+$env:Path = "$env:LOCALAPPDATA\Programs\Local Sites;$env:Path"
+localsites --help
+```
+
+These examples set PATH for the current terminal. For future sessions, add the Mac line to your shell profile or add the Windows folder to your user PATH in **Edit environment variables for your account**.
+
+From your project folder, run the commands below.
+
+```sh
+localsites import
+localsites list
+localsites open my-app
+localsites logs my-app
+```
+
+Use the slug, address, or numeric ID reported by `list`. If import cannot detect the startup command or URL, supply them with `localsites import --command "npm run dev" --url http://localhost:3000`. Stop a project before editing or removing it. For example, run `localsites stop my-app` followed by `localsites edit my-app --url http://localhost:5173`. Removing a project leaves its folder on disk.
+
+Run `localsites setup` if you want `.start` addresses and a launcher that starts at sign-in. It can ask for administrator permission. Without setup, `localsites open` uses the project’s `.localhost` address.
 
 ## Build it
 
@@ -33,16 +66,16 @@ The Windows installer is built on a Mac too, with `sh scripts/build-windows.sh`.
 
 ## Publish a release
 
-The code is private, so releases go to a public repository that holds only the install files: [localsites-downloads](https://github.com/yash-144/localsites-downloads).
+Installers, checksums, and release notes are published from the source repository. [GitHub Releases](https://github.com/yash-144/localsites/releases)
 
-1. Change the number in `VERSION`, such as `0.1.0-beta.4`, and commit it.
-2. Run this with the GitHub command line tool signed in:
+1. Update `VERSION`, then commit and push the release changes to `main`.
+2. Run the release script with the GitHub CLI signed in.
 
 ```sh
 sh scripts/release.sh
 ```
 
-It tests and builds both apps, publishes them, then downloads them again to check. The website pins downloads to a release. After verifying the new files, copy the version-pinned `dist/install.sh` to `public/install.sh` in the website repository and update `releaseVersion` there in the same change.
+The script tests and builds both apps, publishes them, then verifies the public downloads. Use `sh scripts/release.sh --build-only` to build and verify locally. After the release is public, copy `dist/install.sh` to `public/install.sh` in the website repository and update `releaseVersion` there in the same change.
 
 ## Use it
 
@@ -59,8 +92,6 @@ Open **Settings > About Local Sites** for the installed version, release notes, 
 The app and the launch page share one copy of Mona Sans, which is under the [SIL Open Font License](internal/localsites/launchui/mona-sans-LICENSE.txt).
 
 ## Test locally
-
-The launcher bundled with the desktop app is also used by the installer. A standalone CLI is still in development. Setup does not create a new command on your PATH.
 
 Set `LOCAL_SITES_DATA` and `LOCAL_SITES_PORT` to a temporary folder and a different port when testing the launcher. The default data directory on Mac is `~/Library/Application Support/Local Sites`.
 

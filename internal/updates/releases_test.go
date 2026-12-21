@@ -55,7 +55,7 @@ func TestCheck(t *testing.T) {
 func TestDownloadURL(t *testing.T) {
 	for platform, filename := range map[string]string{"darwin": "LocalSites.dmg", "windows": "LocalSitesSetup.exe"} {
 		got, err := DownloadURL("0.1.0-beta.4", "0.1.0-beta.5", platform)
-		want := "https://github.com/yash-144/localsites-downloads/releases/download/v0.1.0-beta.5/" + filename
+		want := "https://github.com/yash-144/localsites/releases/download/v0.1.0-beta.5/" + filename
 		if got != want || err != nil {
 			t.Errorf("%s: got %q, %v, want %q", platform, got, err, want)
 		}

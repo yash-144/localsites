@@ -24,7 +24,7 @@ go run github.com/tc-hib/go-winres@v0.3.3 make --in "$parts/winres.json" --out c
 export GOOS=windows CGO_ENABLED=0
 for arch in amd64 arm64; do
   mkdir "$parts/$arch"
-  GOARCH=$arch go build -trimpath -ldflags "-s -w" -o "$parts/$arch/localsites.exe" ./cmd/localsites
+  GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.appVersion=$version" -o "$parts/$arch/localsites.exe" ./cmd/localsites
   GOARCH=$arch go build -trimpath -ldflags "-s -w -H windowsgui -X main.appVersion=$version" -tags desktop,production -o "$parts/$arch/Local Sites.exe" ./cmd/desktop
 done
 

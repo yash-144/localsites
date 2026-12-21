@@ -30,7 +30,7 @@ build() { # name, package, linker flags, extra go flags
   # shellcheck disable=SC2046
   lipo -create $(for arch in $archs; do echo "$parts/$name-$arch"; done) -output "$parts/$name"
 }
-build localsites ./cmd/localsites ''
+build localsites ./cmd/localsites "-X main.appVersion=$version"
 build localsites-router ./cmd/localsites-router ''
 CGO_LDFLAGS="-framework UniformTypeIdentifiers" build desktop ./cmd/desktop "-X main.appVersion=$version" -tags desktop,production
 

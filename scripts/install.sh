@@ -3,7 +3,7 @@
 # let tests use a local release and a private Applications folder.
 set -eu
 
-from=${LOCAL_SITES_FROM:-https://github.com/yash-144/localsites-downloads/releases/latest/download}
+from=${LOCAL_SITES_FROM:-https://github.com/yash-144/localsites/releases/latest/download}
 applications=${LOCAL_SITES_APPLICATIONS:-/Applications}
 
 fail() {
@@ -81,6 +81,7 @@ main() {
   else
     echo "Open Local Sites and choose Set up addresses, or skip it and import a project."
   fi
+  printf 'For the command line, run "%s/Contents/Resources/localsites" --help\n' "$app"
 }
 
 # Run only once the whole script has arrived.

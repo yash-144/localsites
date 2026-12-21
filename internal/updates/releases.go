@@ -13,7 +13,7 @@ import (
 
 const (
 	Website   = "https://localsites.yashgoel.tech"
-	repo      = "yash-144/localsites-downloads"
+	repo      = "yash-144/localsites"
 	releases  = "https://github.com/" + repo + "/releases"
 	latestAPI = "https://api.github.com/repos/" + repo + "/releases/latest"
 )

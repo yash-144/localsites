@@ -19,6 +19,9 @@ app="$LOCAL_SITES_APPLICATIONS/Local Sites.app"
 echo "Test only. Using a temporary folder and a local copy of the Mac download."
 cat scripts/install.sh | sh
 codesign --verify --deep --strict "$app"
+test "$("$app/Contents/Resources/localsites" version)" = "$(cat VERSION)"
+"$app/Contents/Resources/localsites" --help > "$temp/cli-help"
+grep -Fq 'edit NAME' "$temp/cli-help"
 
 # Simulate a failed final move on update and confirm recovery.
 touch "$app/previous"
