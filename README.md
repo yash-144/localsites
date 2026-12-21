@@ -1,6 +1,11 @@
 # Local Sites (beta)
 
+[![CI](https://github.com/yash-144/localsites/actions/workflows/ci.yml/badge.svg)](https://github.com/yash-144/localsites/actions/workflows/ci.yml)
+[![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 Local Sites starts a local web project when you visit its address. The desktop app uses a background launcher that stores imported projects in SQLite and keeps local startup logs.
+
+[Website](https://localsites.yashgoel.tech) · [Releases](https://github.com/yash-144/localsites/releases/latest) · [Contributing](CONTRIBUTING.md) · [Support](SUPPORT.md)
 
 ## Install on a Mac
 
@@ -89,8 +94,6 @@ If the app says an older launcher is still running, choose **Restart launcher**.
 
 Open **Settings > About Local Sites** for the installed version, release notes, and **Check for updates**. When a newer release is available, **Download update** opens the installer for your platform in your browser. Quit Local Sites before replacing the Mac app, or save your work before running the Windows installer. Your project data stays in place.
 
-The app and the launch page share one copy of Mona Sans, which is under the [SIL Open Font License](internal/localsites/launchui/mona-sans-LICENSE.txt).
-
 ## Test locally
 
 Set `LOCAL_SITES_DATA` and `LOCAL_SITES_PORT` to a temporary folder and a different port when testing the launcher. The default data directory on Mac is `~/Library/Application Support/Local Sites`.
@@ -100,3 +103,9 @@ On a Mac with a local release in `dist`, test the installer without touching you
 ```sh
 sh scripts/test-install.sh
 ```
+
+## License
+
+Local Sites is available under the MIT License. The bundled Mona Sans font is available under the SIL Open Font License. Builds include both license texts and notices for linked Go and bundled JavaScript dependencies in the `Licenses` directory. [MIT License](LICENSE) · [Mona Sans license](internal/localsites/launchui/mona-sans-LICENSE.txt)
+
+Follow the Code of Conduct when contributing and the security policy for private vulnerability reports. [Code of Conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md)

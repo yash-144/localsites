@@ -90,6 +90,10 @@ Section
     File "${PARTS}/amd64/Local Sites.exe"
     File "${PARTS}/amd64/localsites.exe"
   ${EndIf}
+  RMDir /r "$INSTDIR\Licenses"
+  SetOutPath "$INSTDIR\Licenses"
+  File /r "${PARTS}/Licenses/*"
+  SetOutPath "$INSTDIR"
   ; Remove the internal checklist left by earlier beta installers.
   Delete "$INSTDIR\Test checklist.txt"
   ; A launcher from the earlier zip would keep running the old code.
@@ -131,6 +135,7 @@ Section Uninstall
   Delete "$SMPROGRAMS\${APP}.lnk"
   Delete "$INSTDIR\Local Sites.exe"
   Delete "$INSTDIR\localsites.exe"
+  RMDir /r "$INSTDIR\Licenses"
   Delete "$INSTDIR\Test checklist.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR" ; only when nothing else is in it

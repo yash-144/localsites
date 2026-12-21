@@ -1,0 +1,29 @@
+name: Bug report
+description: Report something that is broken in Local Sites
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Local Sites version
+      description: Find this in Settings → About Local Sites or run localsites version.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and architecture
+      placeholder: macOS 15 on Apple silicon, or Windows 11 on x64
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: What happened, and how can we reproduce it?
+      description: Include the steps you took and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Logs or screenshots
+      description: Remove credentials, personal paths, and private project details first.

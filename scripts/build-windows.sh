@@ -27,6 +27,7 @@ for arch in amd64 arm64; do
   GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.appVersion=$version" -o "$parts/$arch/localsites.exe" ./cmd/localsites
   GOARCH=$arch go build -trimpath -ldflags "-s -w -H windowsgui -X main.appVersion=$version" -tags desktop,production -o "$parts/$arch/Local Sites.exe" ./cmd/desktop
 done
+sh scripts/collect-licenses.sh "$parts/Licenses" "amd64 arm64" ./cmd/localsites ./cmd/desktop
 
 mkdir -p dist
 # makensis crashes on a Mac when no language is set.

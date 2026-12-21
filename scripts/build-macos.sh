@@ -47,6 +47,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns"
 cp "$parts/desktop" "$app/Contents/MacOS/Local Sites"
 cp "$parts/localsites" "$parts/localsites-router" "$app/Contents/Resources/"
+GOOS=darwin sh scripts/collect-licenses.sh "$app/Contents/Resources/Licenses" "$archs" \
+  ./cmd/localsites ./cmd/localsites-router ./cmd/desktop
 # Delete first: writing into a program that's running would crash it.
 rm -f bin/localsites bin/localsites-router
 cp "$parts/localsites" "$parts/localsites-router" bin/

@@ -1,3 +1,4 @@
 .DS_Store
 /bin/
 /dist/
+/cmd/desktop/rsrc_windows_*.syso

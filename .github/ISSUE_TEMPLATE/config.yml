@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and setup help
+    url: https://github.com/yash-144/localsites/discussions
+    about: Ask about using or building Local Sites.
+  - name: Private security reports
+    url: https://github.com/yash-144/localsites/security/advisories/new
+    about: Report a possible vulnerability privately to the maintainer.

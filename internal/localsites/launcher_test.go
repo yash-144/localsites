@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -24,7 +25,11 @@ func TestProjectLifecycle(t *testing.T) {
 	}
 	port := strconv.Itoa(free.Addr().(*net.TCPAddr).Port)
 	free.Close()
-	p, err := addProject(l.db, Project{Name: "Shop", Folder: t.TempDir(), Command: "exec python3 -m http.server --bind 127.0.0.1 " + port, URL: "http://127.0.0.1:" + port})
+	python := "exec python3"
+	if runtime.GOOS == "windows" {
+		python = "python"
+	}
+	p, err := addProject(l.db, Project{Name: "Shop", Folder: t.TempDir(), Command: python + " -m http.server --bind 127.0.0.1 " + port, URL: "http://127.0.0.1:" + port})
 	if err != nil {
 		t.Fatal(err)
 	}

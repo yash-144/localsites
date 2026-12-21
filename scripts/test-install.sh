@@ -19,6 +19,8 @@ app="$LOCAL_SITES_APPLICATIONS/Local Sites.app"
 echo "Test only. Using a temporary folder and a local copy of the Mac download."
 cat scripts/install.sh | sh
 codesign --verify --deep --strict "$app"
+cmp LICENSE "$app/Contents/Resources/Licenses/Local Sites.txt"
+cmp internal/localsites/launchui/mona-sans-LICENSE.txt "$app/Contents/Resources/Licenses/Mona Sans.txt"
 test "$("$app/Contents/Resources/localsites" version)" = "$(cat VERSION)"
 "$app/Contents/Resources/localsites" --help > "$temp/cli-help"
 grep -Fq 'edit NAME' "$temp/cli-help"
