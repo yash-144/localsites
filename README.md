@@ -1,3 +1,5 @@
+<img src="packaging/mac/icon.png" alt="Local Sites logo" width="88" height="88">
+
 # Local Sites (beta)
 
 [![CI](https://github.com/yash-144/localsites/actions/workflows/ci.yml/badge.svg)](https://github.com/yash-144/localsites/actions/workflows/ci.yml)
