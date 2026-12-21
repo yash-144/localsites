@@ -104,7 +104,7 @@ func (l *Launcher) updateStartup(id int64, next StartupSettings) (Project, error
 	if err != nil {
 		return p, err
 	}
-	if r := l.runs[id]; r != nil && r.cmd != nil && processGroupAlive(r.cmd.Process.Pid) {
+	if r := l.runs[id]; r != nil && (r.state == "stopping" || r.cmd != nil && processGroupAlive(r.cmd.Process.Pid)) {
 		return p, errors.New("Stop the project before changing its startup settings")
 	}
 	next, err = validateStartup(next)
@@ -131,7 +131,7 @@ func (l *Launcher) updateStartup(id int64, next StartupSettings) (Project, error
 func (l *Launcher) remove(id int64) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if r := l.runs[id]; r != nil && r.cmd != nil && processGroupAlive(r.cmd.Process.Pid) {
+	if r := l.runs[id]; r != nil && (r.state == "stopping" || r.cmd != nil && processGroupAlive(r.cmd.Process.Pid)) {
 		return errors.New("Stop the project before removing it")
 	}
 	if _, err := l.db.Exec("DELETE FROM projects WHERE id = ?", id); err != nil {
