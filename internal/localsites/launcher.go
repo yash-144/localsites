@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -144,17 +145,7 @@ func (l *Launcher) remove(id int64) error {
 
 // restart ends the current run, then starts a new one. Force skips the graceful stop.
 func (l *Launcher) restart(ctx context.Context, id int64, force bool) error {
-	if force {
-		l.mu.Lock()
-		if r := l.runs[id]; r != nil && r.cmd != nil && processGroupAlive(r.cmd.Process.Pid) {
-			if err := signalGroup(r.cmd.Process.Pid, true); err != nil {
-				l.mu.Unlock()
-				return err
-			}
-		}
-		l.mu.Unlock()
-	}
-	if err := l.stop(ctx, id); err != nil {
+	if err := l.stopRun(ctx, id, force); err != nil {
 		return err
 	}
 	return l.start(id)
@@ -169,6 +160,9 @@ func (l *Launcher) start(id int64) error {
 	if r := l.runs[id]; r != nil {
 		if r.state == "running" || r.state == "starting" {
 			return nil
+		}
+		if r.state == "stopping" {
+			return errors.New("The project is already stopping")
 		}
 		if r.cmd != nil && processGroupAlive(r.cmd.Process.Pid) {
 			return errors.New("The project's previous run is still active")
@@ -303,23 +297,30 @@ func (l *Launcher) recordExit(id int64, r *run) {
 }
 
 func (l *Launcher) stop(ctx context.Context, id int64) error {
+	return l.stopRun(ctx, id, false)
+}
+
+func (l *Launcher) stopRun(ctx context.Context, id int64, force bool) error {
 	l.mu.Lock()
 	r := l.runs[id]
+	if r != nil && r.state == "stopping" {
+		l.mu.Unlock()
+		return errors.New("The project is already stopping")
+	}
 	if r == nil || r.cmd == nil || !processGroupAlive(r.cmd.Process.Pid) {
 		delete(l.runs, id)
 		l.mu.Unlock()
 		return nil
 	}
-	if r.state == "stopping" {
-		l.mu.Unlock()
-		return errors.New("The project is already stopping")
-	}
 	r.state, r.message = "stopping", ""
 	pid := r.cmd.Process.Pid
-	err := signalGroup(pid, false)
+	err := signalGroup(pid, force)
 	l.mu.Unlock()
 	if err == nil {
 		err = waitForGroup(ctx, pid)
+	}
+	if err == nil && runtime.GOOS == "windows" {
+		waitForPortRelease(ctx, r.url)
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -329,6 +330,31 @@ func (l *Launcher) stop(ctx context.Context, id int64) error {
 	}
 	delete(l.runs, id)
 	return nil
+}
+
+// Windows can report an empty process job before its listening socket closes.
+func waitForPortRelease(ctx context.Context, address string) {
+	endpoint, err := projectURL(address)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	dialer := net.Dialer{Timeout: 100 * time.Millisecond}
+	for {
+		connection, err := dialer.DialContext(ctx, "tcp", endpoint.Host)
+		if err != nil {
+			return
+		}
+		connection.Close()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func waitForGroup(ctx context.Context, pid int) error {
