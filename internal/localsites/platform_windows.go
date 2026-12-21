@@ -1,7 +1,5 @@
 package localsites
 
-// Compiled and vetted, but not yet run on a Windows PC.
-
 import (
 	"errors"
 	"net"
@@ -20,7 +18,7 @@ func projectCommand(p Project) *exec.Cmd {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		// The command goes to cmd.exe exactly as typed, without Go's quoting.
 		CmdLine:       `cmd.exe /D /S /C "` + p.Command + `"`,
-		CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP,
+		CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_SUSPENDED,
 	}
 	return cmd
 }
@@ -48,6 +46,9 @@ func adopt(cmd *exec.Cmd) error {
 			windows.CloseHandle(process)
 		}
 	}
+	if err == nil {
+		err = resumeProject(uint32(cmd.Process.Pid))
+	}
 	if err != nil {
 		windows.CloseHandle(job)
 		return err
@@ -56,6 +57,31 @@ func adopt(cmd *exec.Cmd) error {
 	defer jobs.Unlock()
 	jobs.byPID[cmd.Process.Pid] = job
 	return nil
+}
+
+// Start the shell suspended so its first child inherits the job. Go closes
+// the initial thread handle, so reopen that thread after assigning the job.
+func resumeProject(pid uint32) error {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(snapshot)
+
+	entry := windows.ThreadEntry32{Size: uint32(unsafe.Sizeof(windows.ThreadEntry32{}))}
+	for err = windows.Thread32First(snapshot, &entry); err == nil; err = windows.Thread32Next(snapshot, &entry) {
+		if entry.OwnerProcessID != pid {
+			continue
+		}
+		thread, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, entry.ThreadID)
+		if err != nil {
+			return err
+		}
+		defer windows.CloseHandle(thread)
+		_, err = windows.ResumeThread(thread)
+		return err
+	}
+	return err
 }
 
 func processGroupAlive(pid int) bool {

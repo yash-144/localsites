@@ -43,7 +43,7 @@ printf '%s\n' "$modules" | sort -u | while IFS= read -r module; do
   copy_notices "${module#* }" "$destination/Go modules/${module%% *}"
 done
 
-frontend=$(cd cmd/desktop/frontend && pwd)
+frontend=$(cd cmd/desktop/frontend && pwd -P)
 npm_packages=$(npm ls --prefix "$frontend" --omit=dev --all --parseable)
 printf '%s\n' "$npm_packages" | while IFS= read -r package; do
   case "$package" in

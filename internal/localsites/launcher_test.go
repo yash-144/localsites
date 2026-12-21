@@ -58,7 +58,7 @@ func TestProjectLifecycle(t *testing.T) {
 		err := l.restart(ctx, p.ID, force)
 		cancel()
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("restart with force=%t: %v", force, err)
 		}
 		next := running()
 		if next == pid {

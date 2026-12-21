@@ -208,6 +208,7 @@ func (l *Launcher) start(id int64) error {
 	}
 	if err := adopt(cmd); err != nil {
 		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		log.Close()
 		return l.failedStart(p.ID, "Local Sites could not manage the startup command.")
 	}

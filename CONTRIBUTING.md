@@ -14,7 +14,19 @@ npm run build --prefix cmd/desktop/frontend
 go test -tags "desktop,production" ./...
 ```
 
-On macOS, build and open the app with `sh scripts/build-macos.sh` and `open "bin/Local Sites.app"`. The Windows installer build runs on macOS with NSIS installed. [Build instructions](README.md#build-it)
+On macOS, build and open the app with `sh scripts/build-macos.sh` and `open "bin/Local Sites.app"`.
+
+On Windows, build both executables into the same folder and run the desktop app from PowerShell after building the frontend.
+
+```powershell
+New-Item -ItemType Directory -Force bin | Out-Null
+$env:CGO_ENABLED = '0'
+go build -o bin/localsites.exe ./cmd/localsites
+go build -tags "desktop,production" -ldflags "-H windowsgui" -o "bin/Local Sites.exe" ./cmd/desktop
+& ".\bin\Local Sites.exe"
+```
+
+The Windows installer build runs on macOS with NSIS installed. [Build instructions](README.md#build-it)
 
 ## Find the right code
 
