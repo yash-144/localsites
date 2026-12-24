@@ -15,6 +15,8 @@ const shown = address => address.replace(/^http:\/\//, '').replace(/:\d+$/, '')
 const slugify = value => value.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 const tidy = folder => folder.replace(/^\/Users\/[^/]+(?=\/|$)/, '~')
 const baseName = folder => folder.split(/[\/\\]/).filter(Boolean).at(-1) || ''
+const hostAndPort = address => address.replace(/^http:\/\//, '')
+const sameFolder = (a, b, mac) => mac ? a === b : a.toLowerCase() === b.toLowerCase()
 
 function span(since) {
   const minutes = Math.floor((Date.now() - since) / 60000)
@@ -26,6 +28,7 @@ function span(since) {
 function says(site) {
   const time = span(site.lastRun)
   if (isMissing(site)) return 'Folder not found'
+  if (site.external) return 'Running externally'
   if (site.state === 'running') return time ? `Running for ${time}` : 'Just started'
   if (site.state === 'starting') return 'Starting'
   if (site.state === 'stopping') return 'Stopping'
@@ -64,6 +67,7 @@ const shapes = {
   copy: <><rect x="5.500" y="5.500" width="8" height="8" rx="2" /><path d="M10.500 3.200A1.700 1.700 0 0 0 9 2.500H4.200A1.700 1.700 0 0 0 2.500 4.200V9c0 .7.3 1.200.7 1.500" /></>,
   done: <path d="m3 8.500 3.200 3.200L13 4.800" />,
   more: <g fill="currentColor" stroke="none"><circle cx="3.500" cy="8" r="1.250" /><circle cx="8" cy="8" r="1.250" /><circle cx="12.500" cy="8" r="1.250" /></g>,
+  reload: <path d="M13.4 6.1A5.7 5.7 0 1 0 13.5 10.1M13.4 2.6v3.5H9.9" />,
 }
 const Icon = ({ name }) => <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{shapes[name]}</svg>
 
@@ -141,25 +145,52 @@ function Row({ site, actions }) {
     : site.state === 'starting' ? ['Stop', actions.stop]
     : site.state === 'stopping' ? ['Stop', null]
     : [site.state === 'failed' ? 'Try again' : 'Start', actions.start]
-  return <li className="row">
+  return <li className="row" data-project={site.id}>
     <button className="open" onClick={() => actions.show(site)} aria-label={`${shown(site.address)}, ${says(site)}. Show project`}><Address site={site} size={isOn(site) ? 'lg' : 'sm'} /></button>
     <span className={`says ${isBad(site) ? 'alert' : ''}`}>{says(site)}</span>
     <button className="btn" disabled={!run} onClick={() => run(site)} aria-label={`${verb} ${site.slug}`}>{verb}</button>
   </li>
 }
 
-function Projects({ usingStart, sites, boot, connection, onRetry, onImport, onSettings, actions, notice, suffix }) {
+function Discovery({ servers, loading, error, reloading, onReload, onAdd, onOpen, busy, searching }) {
+  return <section className="discovery" aria-label="Discovered dev servers">
+    <div className="discovery-heading">
+      <h2>Discovered dev servers</h2>
+      <button type="button" className="icon reload" aria-label="Rediscover dev servers" title="Rediscover dev servers"
+        aria-busy={reloading || undefined} aria-disabled={reloading || undefined} onClick={onReload}><Icon name="reload" /></button>
+    </div>
+    <p className="sr" role="status">{reloading ? 'Scanning for dev servers' : `${servers.length} dev servers available to add`}</p>
+    {error && <p className="lead" role="alert">{error}</p>}
+    {servers.length ? <ul>{servers.map(server => <li key={server.url} className="discovery-row">
+      <div className="discovery-identity">
+        {server.folder && <span className="discovery-name">{server.name}</span>}
+        <button type="button" className={server.folder ? 'link discovery-url' : 'link discovery-name'} onClick={() => onOpen(server)} aria-label={`Open ${hostAndPort(server.url)}`}>{hostAndPort(server.url)}</button>
+        <span className="discovery-path" title={server.folder}>{server.folder ? tidy(server.folder) : 'Project folder unknown'}</span>
+      </div>
+      <button type="button" className={server.folder && server.command && !server.review ? 'btn main' : 'btn'} disabled={busy === server.url}
+        onClick={() => onAdd(server)}>{!server.folder ? 'Choose folder' : server.command && !server.review ? 'Add project' : 'Review project'}</button>
+    </li>)}</ul> : !error && <p className="lead">{loading ? 'Scanning for dev servers…' : searching ? 'No discovered servers match.' : 'No new dev servers found.'}</p>}
+  </section>
+}
+
+function Projects({ sites, discovered, reloading, scanError, onReload, onAdd, onOpenServer, adding, added, boot, connection, onRetry, onImport, onSettings, actions, notice }) {
   const [query, setQuery] = useState(null)
   const input = useRef(null)
   const q = (query || '').trim().toLowerCase()
   const shown = sites.filter(site => !q || site.slug.includes(q) || site.name.toLowerCase().includes(q))
   const on = shown.filter(isOn)
   const off = shown.filter(site => !isOn(site)).sort((a, b) => isBad(b) - isBad(a))
+  const servers = (discovered || []).filter(server => !q || [server.name, server.folder, server.url].some(value => value?.toLowerCase().includes(q)))
+  const hasEntries = !!(sites.length || discovered?.length)
+
+  useLayoutEffect(() => {
+    if (added) document.querySelector(`[data-project="${added}"] .open`)?.focus({ preventScroll: true })
+  }, [added, sites.length])
 
   useEffect(() => {
-    if (!sites.length) return
+    if (!hasEntries) return
     function keys(event) {
-      if (event.metaKey && event.key === 'f') {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'f') {
         event.preventDefault()
         setQuery(current => current ?? '')
         input.current?.focus()
@@ -168,7 +199,7 @@ function Projects({ usingStart, sites, boot, connection, onRetry, onImport, onSe
     }
     document.addEventListener('keydown', keys)
     return () => document.removeEventListener('keydown', keys)
-  }, [sites.length > 0])
+  }, [hasEntries])
 
   if (boot !== 'ready') return <>
     <Bar tone={boot === 'error' ? 'trouble' : 'rest'} />
@@ -179,27 +210,24 @@ function Projects({ usingStart, sites, boot, connection, onRetry, onImport, onSe
     </Field>
   </>
 
-  const tone = on.length ? 'on' : 'rest'
+  const tone = on.length || servers.length ? 'on' : 'rest'
   return <>
     <Bar tone={tone}>
-      {sites.length > 0 && (query === null
+      {hasEntries && (query === null
         ? <button className="icon" onClick={() => setQuery('')} aria-label="Find a project" title="Find a project"><Icon name="find" /></button>
         : <label className="find"><Icon name="find" /><input ref={input} autoFocus type="search" value={query} placeholder="Find a project" aria-label="Find a project" onChange={event => setQuery(event.target.value)} onBlur={() => { if (!query) setQuery(null) }} /></label>)}
       <button className="icon" onClick={onSettings} aria-label="Settings" title="Settings"><Icon name="settings" /></button>
-      {sites.length > 0 && <button className="btn" onClick={onImport}>Import project</button>}
+      <button className="btn" onClick={onImport}>Import project</button>
     </Bar>
     {notice}
     <h1 className="sr">Projects</h1>
     <Field tone={tone}>
-      {!sites.length ? <>
-        <p className="quiet">Give your projects an address</p>
-        <p className="lead">Choose a project folder, then check its startup command and local URL. {usingStart ? 'Open it in your browser by name, like my-app.start.' : 'You can start and open it here, or turn on .start addresses in Settings.'}</p>
-        <div className="deeds"><button className="btn main" onClick={onImport}>Import project</button></div>
-      </> : on.length ? <ul>{on.map(site => <Row key={site.id} site={site} actions={actions} />)}</ul>
-        : q ? <p className="lead">{shown.length ? 'None of these are running.' : `No project matches “${query.trim()}”.`}</p>
-        : <><p className="quiet">Nothing running</p><p className="lead">{usingStart ? 'Start a project here, or visit its address in your browser.' : 'Start a project to open it.'}</p></>}
+      {on.length > 0 && <ul>{on.map(site => <Row key={site.id} site={site} actions={actions} />)}</ul>}
+      {(discovered !== undefined) && <Discovery servers={servers} loading={discovered === null} error={scanError} reloading={reloading}
+        onReload={onReload} onAdd={onAdd} onOpen={onOpenServer} busy={adding} searching={!!q} />}
+      {discovered === undefined && !on.length && <p className="quiet">Nothing running</p>}
     </Field>
-    {sites.length > 0 && <div className="sheet">{off.length > 0 && <ul>{off.map(site => <Row key={site.id} site={site} actions={actions} />)}</ul>}</div>}
+    {(sites.length > 0 || discovered !== undefined) && <div className="sheet">{off.length > 0 && <ul>{off.map(site => <Row key={site.id} site={site} actions={actions} />)}</ul>}</div>}
   </>
 }
 
@@ -235,10 +263,10 @@ function Log({ site }) {
   }}>{log.trimEnd()}</pre>
 }
 
-function FolderLine({ id, folder, locked, onChange }) {
+function FolderLine({ id, folder, locked, onChange, absolute, changeLabel = 'Change' }) {
   return <div className="line"><label htmlFor={id}>Folder</label><div className="pair">
-    <input className="box code" id={id} value={tidy(folder)} title={folder} readOnly />
-    {!locked && <button type="button" className="btn" onClick={onChange}>Change</button>}
+    <input className="box code" id={id} value={absolute ? folder : tidy(folder)} title={folder} readOnly />
+    {!locked && <button type="button" className="btn" onClick={onChange}>{changeLabel}</button>}
   </div></div>
 }
 
@@ -248,7 +276,7 @@ function Startup({ site, canEdit, onSite, onRemove, toast }) {
   const [url, setURL] = useState(site.url)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const locked = isOn(site) || !canEdit
+  const locked = isOn(site) && !site.external || !canEdit
   const dirty = folder !== site.folder || command !== site.command || url !== site.url
 
   async function choose() {
@@ -318,11 +346,11 @@ function Project({ site, tab, onTab, onBack, canEdit, onSite, onRemove, actions,
       <p className="lead" role="status">{lead}</p>
       <div className="deeds">
         {site.state === 'running' && <button className="btn main" onClick={() => actions.open(site)}>Open</button>}
-        {isOn(site) && <button className="btn" disabled={site.state === 'stopping'} onClick={() => actions.stop(site)}>Stop</button>}
+        {isOn(site) && !site.external && <button className="btn" disabled={site.state === 'stopping'} onClick={() => actions.stop(site)}>Stop</button>}
         {missing && <button className="btn main" disabled={!canEdit} onClick={() => actions.locate(site)}>Locate folder</button>}
         {!missing && site.state === 'failed' && <button className="btn main" onClick={() => actions.start(site)}>Try again</button>}
         {site.state === 'stopped' && <button className="btn main" onClick={() => actions.start(site)}>Start</button>}
-        {canEdit && !missing && ['running', 'starting', 'failed'].includes(site.state) && <Menu items={[
+        {canEdit && !site.external && !missing && ['running', 'starting', 'failed'].includes(site.state) && <Menu items={[
           ...(site.state === 'failed' ? [] : [['Restart', () => actions.restart(site, false)]]),
           ['Force restart', () => actions.restart(site, true)],
         ]} />}
@@ -338,7 +366,7 @@ function Project({ site, tab, onTab, onBack, canEdit, onSite, onRemove, actions,
         {[['log', 'Log'], ['startup', 'Startup']].map(([id, label]) => <button key={id} id={`tab-${id}`} role="tab" aria-controls="panel" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => onTab(id)}>{label}</button>)}
       </div>
       <div className="panel" role="tabpanel" id="panel" aria-labelledby={`tab-${tab}`}>
-        {tab === 'log' ? <Log site={site} />
+        {tab === 'log' ? (site.external ? <p className="hint">Output appears where this server was started.</p> : <Log site={site} />)
           : <Startup key={[site.folder, site.command, site.url].join('\n')} site={site} canEdit={canEdit} onSite={onSite} onRemove={onRemove} toast={toast} />}
       </div>
     </div>
@@ -349,7 +377,7 @@ function Project({ site, tab, onTab, onBack, canEdit, onSite, onRemove, actions,
 const defaultImportURL = 'http://localhost:3000'
 
 function freeName(folder, sites) {
-  const base = slugify(baseName(folder)).replace(/^-|-$/g, '') || 'project'
+  const base = slugify(baseName(folder)).slice(0, 40).replace(/^-|-$/g, '') || 'project'
   const taken = name => name === 'hello' || sites.some(site => site.slug === name || site.name.toLowerCase() === name)
   let name = base
   for (let number = 2; taken(name); number++) name = `${base}-${number}`
@@ -383,7 +411,7 @@ function Import({ mac, usingStart, draft, sites, suffix, onBack, onDone, onFolde
     <Field tone="rest">
       <h1 className="sr">Import project</h1>
       <label className="name-it addr xl" style={{ '--n': Math.max(10, name.length + suffix.length) }}>
-        <input autoFocus value={name} size={Math.max(1, name.length)} maxLength={48} placeholder="name" aria-label="Address" aria-describedby="name-note" form="import" required spellCheck={false} autoComplete="off" autoCapitalize="off"
+        <input autoFocus={!draft.server} value={name} size={Math.max(1, name.length)} maxLength={48} placeholder="name" aria-label="Address" aria-describedby="name-note" form="import" required spellCheck={false} autoComplete="off" autoCapitalize="off"
           onFocus={event => event.target.setSelectionRange(99, 99)} onChange={event => setName(slugify(event.target.value))} /><em>{suffix}</em>
       </label>
       <p className="lead" id="name-note" role="status">{owner ? `${slug}${suffix} is already in use. Try a different name.`
@@ -392,11 +420,11 @@ function Import({ mac, usingStart, draft, sites, suffix, onBack, onDone, onFolde
     </Field>
     <div className="sheet">
       <form className="form" id="import" onSubmit={submit}>
-        <FolderLine id="folder" folder={draft.folder} onChange={onFolder} />
-        <div className="line"><label htmlFor="command">Startup command</label><input className="box code" id="command" required value={command} placeholder="npm run dev" spellCheck={false} autoComplete="off" onChange={event => setCommand(event.target.value)} /></div>
+        <FolderLine id="folder" folder={draft.folder} onChange={onFolder} absolute changeLabel="Browse…" />
+        <div className="line"><label htmlFor="command">Startup command</label><input className="box code" id="command" required autoFocus={!!draft.server} value={command} placeholder="npm run dev" spellCheck={false} autoComplete="off" onChange={event => setCommand(event.target.value)} /></div>
         <div className="line"><label htmlFor="url">Runs at</label><input className="box code" id="url" required={!mac} type="url" value={url} placeholder={defaultImportURL} spellCheck={false} autoComplete="off" onChange={event => setURL(event.target.value)} /></div>
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="after"><button className="btn main" disabled={busy || !slug || owner}>{usingStart ? 'Import and open' : 'Import'}</button><button type="button" className="btn" onClick={onBack} disabled={busy}>Cancel</button></div>
+        <div className="after"><button className="btn main" disabled={busy || !slug || owner}>{draft.server ? 'Add project' : usingStart ? 'Import and open' : 'Import'}</button><button type="button" className="btn" onClick={onBack} disabled={busy}>Cancel</button></div>
       </form>
     </div>
   </>
@@ -626,6 +654,13 @@ function Uninstall({ onBack }) {
 /* ---------- app ---------- */
 function App() {
   const [sites, setSites] = useState([])
+  const [servers, setServers] = useState(null)
+  const [reloading, setReloading] = useState(false)
+  const [scanError, setScanError] = useState('')
+  const [adding, setAdding] = useState('')
+  const [added, setAdded] = useState(null)
+  const scan = useRef(null)
+  const manualScan = useRef(false)
   const [view, setView] = useState({ screen: 'projects' })
   const [boot, setBoot] = useState('starting')
   const [connection, setConnection] = useState('')
@@ -661,6 +696,44 @@ function App() {
     const now = sitesNow.current
     show(now.some(item => item.id === next.id) ? now.map(item => item.id === next.id ? next : item) : [...now, next])
   }, [show])
+
+  const scanServers = useCallback(async (force = false) => {
+    if (force && manualScan.current) return
+    if (force) {
+      manualScan.current = true
+      setReloading(true)
+    }
+    if (!scan.current) {
+      scan.current = launcher().DevServers(force).then(list => {
+        setServers(list || [])
+        setScanError('')
+      }, failure => setScanError(text(failure))).finally(() => { scan.current = null })
+    }
+    if (force) {
+      await Promise.all([scan.current, new Promise(done => setTimeout(done, 450))])
+      setReloading(false)
+      manualScan.current = false
+    } else {
+      await scan.current
+    }
+  }, [])
+
+  useEffect(() => {
+    if (boot !== 'ready' || !current) return
+    let active = true, timer
+    async function discover() {
+      if (!document.hidden) await scanServers()
+      if (active) timer = setTimeout(discover, 5000)
+    }
+    function visible() { if (!document.hidden) scanServers() }
+    document.addEventListener('visibilitychange', visible)
+    discover()
+    return () => {
+      active = false
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', visible)
+    }
+  }, [boot, current, scanServers])
 
   // The launcher rechecks its routing about once a second.
   const waitForAddresses = useCallback(async on => {
@@ -776,18 +849,43 @@ function App() {
     },
   }
 
-  async function chooseImport() {
+  async function chooseImport(server) {
     try {
       const folder = await launcher().ChooseFolder()
       if (!folder) return
-      const known = sitesNow.current.find(item => item.folder === folder)
+      const known = sitesNow.current.find(item => sameFolder(item.folder, folder, mac))
       if (known) {
         actions.show(known)
         return toast('You’ve already imported this folder')
       }
       const found = await launcher().Detect(folder)
-      go({ screen: 'import', draft: { folder, ...freeName(folder, sitesNow.current), ...found } })
+      go({ screen: 'import', draft: { folder, ...freeName(folder, sitesNow.current), ...found, ...(server && { server, url: server.url }) } })
     } catch (failure) { toast(text(failure)) }
+  }
+
+  function addDiscovered(next) {
+    move(() => {
+      setSites([...sitesNow.current.filter(item => item.id !== next.id), next])
+      setView({ screen: 'projects' })
+      setAdded(next.id)
+    })
+    toast(`Added ${shown(next.address)}`)
+  }
+
+  async function importServer(server) {
+    if (adding) return
+    setAdding(server.url)
+    try {
+      if (!server.folder) return await chooseImport(server)
+      const { name, clash } = freeName(server.folder, sitesNow.current)
+      const draft = { name, clash, folder: server.folder, command: server.command || '', url: server.url, server }
+      if (!draft.command || server.review) return go({ screen: 'import', draft })
+      addDiscovered(await launcher().ImportProject({ name, folder: draft.folder, command: draft.command, url: draft.url }))
+    } catch (failure) {
+      toast(text(failure))
+    } finally {
+      setAdding('')
+    }
   }
 
   async function remove(item) {
@@ -840,22 +938,28 @@ function App() {
     ? <div className="notice" data-tone="trouble" role="alert"><span>{connection}</span><button className="btn" onClick={() => { setBoot('starting'); setAttempt(count => count + 1) }}>Reconnect</button></div>
     : boot === 'ready' && !current
       ? <div className="notice" data-tone="rest" role="status"><span>An older launcher is still running. Restart it to finish the update. Running projects will stop.</span><button className="btn" onClick={() => restartLauncher().catch(failure => toast(text(failure)))}>Restart launcher</button></div>
-      : offerSetup && sites.length > 0 && view.screen === 'projects'
-        ? <div className="notice" data-tone="rest" role="status"><span>Set up addresses to open projects from any browser, like {sites[0].slug}.start.</span><span className="notice-deeds"><button className="btn" onClick={skipSetup}>Not now</button><button className="btn main" onClick={openSetup}>Set up</button></span></div>
+      : offerSetup && view.screen === 'projects'
+        ? <div className="notice" data-tone="rest" role="status"><span>Set up addresses to open projects from any browser, like {sites[0]?.slug || 'my-app'}.start.</span><span className="notice-deeds"><button className="btn" onClick={skipSetup}>Not now</button><button className="btn main" onClick={openSetup}>Set up</button></span></div>
         : null
 
   let screen
   if (boot === 'move') screen = <Move />
-  else if (boot === 'ready' && (view.screen === 'setup' || (view.screen === 'projects' && !sites.length && offerSetup))) screen = <Setup {...setup} mac={mac} hasSites={sites.length > 0} onRun={setUp} onSkip={skipSetup} onImport={chooseImport} onDone={home} onBack={view.screen === 'setup' && (sites.length || setupSkipped) ? home : undefined} />
+  else if (boot === 'ready' && view.screen === 'setup') screen = <Setup {...setup} mac={mac} hasSites={sites.length > 0} onRun={setUp} onSkip={skipSetup} onImport={() => chooseImport()} onDone={home} onBack={home} />
   else if (boot === 'ready' && view.screen === 'uninstall') screen = <Uninstall onBack={() => go({ screen: 'settings' })} />
   else if (boot === 'ready' && view.screen === 'project' && site) screen = <Project key={site.id} site={site} tab={view.tab} onTab={tab => setView({ ...view, tab })} onBack={home} canEdit={current} onSite={showOne} onRemove={() => remove(site)} actions={actions} toast={toast} notice={notice} />
-  else if (boot === 'ready' && view.screen === 'import') screen = <Import key={view.draft.folder} mac={mac} usingStart={usingStart} draft={view.draft} sites={sites} suffix={suffix} onBack={home} onFolder={chooseImport} onDone={next => {
+  else if (boot === 'ready' && view.screen === 'import') screen = <Import key={view.draft.folder} mac={mac} usingStart={usingStart} draft={view.draft} sites={sites} suffix={suffix} onBack={home} onFolder={() => chooseImport(view.draft.server)} onDone={next => {
+    if (view.draft.server) return addDiscovered(next)
     move(() => { setSites([...sitesNow.current.filter(item => item.id !== next.id), next]); setView({ screen: 'project', id: next.id, tab: 'log' }) })
     if (usingStart) actions.open(next)
   }} />
   else if (boot === 'ready' && view.screen === 'settings') screen = <Settings onBack={home} mac={mac} usingStart={usingStart} available={canSetUp} onSetUp={openSetup} onTurnOff={async () => { await launcher().TurnOffAddresses(); move(await waitForAddresses(false)) }} onRestart={restartLauncher} onUninstall={() => go({ screen: 'uninstall' })} onAbout={() => go({ screen: 'about' })} notice={notice} />
   else if (boot === 'ready' && view.screen === 'about') screen = <About mac={mac} onBack={() => go({ screen: 'settings' })} />
-  else screen = <Projects usingStart={usingStart} suffix={suffix} sites={sites} boot={boot} connection={connection} onRetry={() => { setBoot('starting'); setAttempt(count => count + 1) }} onImport={chooseImport} onSettings={() => go({ screen: 'settings' })} actions={actions} notice={notice} />
+  else screen = <Projects sites={sites} boot={boot} connection={connection} onRetry={() => { setBoot('starting'); setAttempt(count => count + 1) }}
+    onImport={() => chooseImport()} onSettings={() => go({ screen: 'settings' })} actions={actions} notice={notice}
+    discovered={current ? servers?.filter(server => !server.folder || !sites.some(item => sameFolder(item.folder, server.folder, mac))) ?? null : undefined}
+    onReload={() => scanServers(true)} reloading={reloading} scanError={scanError}
+    onOpenServer={server => launcher().OpenDevServer(server.url).catch(failure => toast(text(failure)))}
+    onAdd={importServer} adding={adding} added={added} />
 
   return <>
     {screen}

@@ -21,7 +21,7 @@ import (
 )
 
 // APIVersion changes when the desktop app needs a newer launcher.
-const APIVersion = 4
+const APIVersion = 5
 
 func Serve(ctx context.Context, port int, suffix string) error {
 	ctx, shutdownLauncher := context.WithCancel(ctx)
@@ -124,6 +124,14 @@ func (l *Launcher) control(shutdown func()) http.Handler {
 			return
 		}
 		sendJSON(w, sites)
+	})
+	mux.HandleFunc("GET /dev-servers", func(w http.ResponseWriter, r *http.Request) {
+		servers, err := l.discovery.refresh(l.port, r.URL.Query().Get("refresh") == "1")
+		if err != nil {
+			jsonError(w, http.StatusServiceUnavailable, errors.New("Couldn’t discover local dev servers"))
+			return
+		}
+		sendJSON(w, servers)
 	})
 	mux.HandleFunc("POST /projects", func(w http.ResponseWriter, r *http.Request) {
 		var p Project
@@ -288,6 +296,14 @@ func (l *Launcher) browser(w http.ResponseWriter, r *http.Request) {
 		// Only decides whether the app opens it once more, so a failed write is harmless.
 		_, _ = l.db.Exec("UPDATE projects SET opened = 1 WHERE id = ?", p.ID)
 	}
+	if site.External {
+		if _, err := l.discovery.refresh(l.port, true); err != nil {
+			page.Tone, page.Message, page.Retry = "trouble", "Local Sites couldn’t check the external server. Try again.", true
+			showPage(w, http.StatusServiceUnavailable, page)
+			return
+		}
+		site = l.site(p)
+	}
 	if site.State != "running" {
 		if err := l.start(p.ID); err != nil {
 			page.Tone, page.Message, page.Retry = "trouble", advice(err.Error()), true
@@ -296,7 +312,18 @@ func (l *Launcher) browser(w http.ResponseWriter, r *http.Request) {
 		}
 		site = l.site(p)
 	}
-	destination := strings.TrimSuffix(site.URL, "/") + r.URL.EscapedPath()
+	target := site.URL
+	if site.External {
+		l.mu.Lock()
+		target = l.discovery.runningURL(p, l.lastExit[p.ID])
+		l.mu.Unlock()
+		if target == "" {
+			page.Tone, page.Message, page.Retry = "rest", "The external server stopped. Try again to start this project.", true
+			showPage(w, http.StatusServiceUnavailable, page)
+			return
+		}
+	}
+	destination := strings.TrimSuffix(target, "/") + r.URL.EscapedPath()
 	if r.URL.RawQuery != "" {
 		destination += "?" + r.URL.RawQuery
 	}

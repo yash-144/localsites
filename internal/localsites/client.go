@@ -33,6 +33,16 @@ func (c *Client) List() ([]Site, error) {
 	return sites, err
 }
 
+func (c *Client) DevServers(refresh bool) ([]DevServer, error) {
+	path := "/dev-servers"
+	if refresh {
+		path += "?refresh=1"
+	}
+	var servers []DevServer
+	err := c.request("GET", path, nil, &servers)
+	return servers, err
+}
+
 func (c *Client) Import(project Project) (Site, error) {
 	var site Site
 	err := c.request("POST", "/projects", project, &site)

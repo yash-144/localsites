@@ -31,6 +31,9 @@ type App struct {
 }
 
 func (a *App) Projects() ([]localsites.Site, error) { return a.client.List() }
+func (a *App) DevServers(refresh bool) ([]localsites.DevServer, error) {
+	return a.client.DevServers(refresh)
+}
 func (a *App) ImportProject(project localsites.Project) (localsites.Site, error) {
 	return a.client.Import(project)
 }
@@ -173,6 +176,20 @@ func (a *App) OpenSite(id int64) error {
 		}
 	}
 	return nil
+}
+
+func (a *App) OpenDevServer(address string) error {
+	servers, err := a.client.DevServers(false)
+	if err != nil {
+		return err
+	}
+	for _, server := range servers {
+		if server.URL == address {
+			runtime.BrowserOpenURL(a.ctx, address)
+			return nil
+		}
+	}
+	return errors.New("This dev server is no longer running")
 }
 
 // Appearance is system, light or dark.

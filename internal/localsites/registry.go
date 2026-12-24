@@ -32,9 +32,10 @@ type Project struct {
 
 type Site struct {
 	Project
-	Address string `json:"address"`
-	State   string `json:"state"`
-	Message string `json:"message,omitempty"`
+	Address  string `json:"address"`
+	State    string `json:"state"`
+	Message  string `json:"message,omitempty"`
+	External bool   `json:"external,omitempty"`
 }
 
 type StartupSettings struct {
