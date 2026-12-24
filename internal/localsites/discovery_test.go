@@ -1,6 +1,7 @@
 package localsites
 
 import (
+	"bufio"
 	"context"
 	"net"
 	"net/http"
@@ -8,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -16,13 +16,9 @@ import (
 )
 
 func TestExternalDevServer(t *testing.T) {
-	python := "python3"
-	if runtime.GOOS == "windows" {
-		python = "python"
-	}
-	binary, err := exec.LookPath(python)
+	binary, err := exec.LookPath("node")
 	if err != nil {
-		t.Skip("Python is needed for the external server fixture")
+		t.Skip("Node.js is needed for the external server fixture")
 	}
 	l, err := newLauncher(t.TempDir(), "localhost", "17999")
 	if err != nil {
@@ -37,37 +33,46 @@ func TestExternalDevServer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(folder, "package.json"), []byte(`{"scripts":{"dev":"some-dev-server"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	entry := filepath.Join(folder, "server.js")
+	const script = `require('node:http').createServer((_, response) => response.end('ready'))
+		.listen(0, '127.0.0.1', function () { console.log(this.address().port) })`
+	if err := os.WriteFile(entry, []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	process := exec.CommandContext(ctx, binary, entry)
+	process.Dir = folder
+	process.Stderr = os.Stderr
+	output, err := process.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	address := listener.Addr().String()
-	_, port, _ := net.SplitHostPort(address)
-	listener.Close()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	process := exec.CommandContext(ctx, binary, "-m", "http.server", "--bind", "127.0.0.1", "--directory", folder, port)
-	process.Dir = folder
 	if err := process.Start(); err != nil {
-		cancel()
 		t.Fatal(err)
 	}
+	ready := make(chan string, 1)
 	done := make(chan struct{})
-	go func() { _ = process.Wait(); close(done) }()
+	go func() {
+		scanner := bufio.NewScanner(output)
+		if scanner.Scan() {
+			ready <- scanner.Text()
+		}
+		_ = process.Wait()
+		close(done)
+	}()
 	t.Cleanup(func() { cancel(); <-done })
-	for deadline := time.Now().Add(5 * time.Second); ; {
-		connection, err := net.DialTimeout("tcp", address, 100*time.Millisecond)
-		if err == nil {
-			connection.Close()
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("fixture did not start")
-		}
-		time.Sleep(50 * time.Millisecond)
+	var port string
+	select {
+	case port = <-ready:
+	case <-done:
+		t.Fatal("fixture exited before listening")
+	case <-time.After(10 * time.Second):
+		t.Fatal("fixture did not report its listening port")
 	}
 
-	endpoint := "http://" + address
+	endpoint := "http://" + net.JoinHostPort("127.0.0.1", port)
 	servers, err := l.discovery.refresh(l.port, true)
 	if err != nil {
 		t.Fatal(err)
