@@ -245,6 +245,11 @@ ul + .discovery { border-top: 1px solid color-mix(in srgb, var(--fi) 17%, transp
 .pref { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 24px; min-height: 64px; }
 .pref p + p { color: var(--ink-2); }
 .pref p:first-child { font-weight: 500; }
+.excluded-ports { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; row-gap: 8px; padding: 12px 0; }
+.excluded-heading, .excluded-ports > :is(.error, .hint) { grid-column: 1 / -1; }
+.excluded-heading label { font-weight: 500; }
+.excluded-heading p { color: var(--ink-2); }
+.prefs .excluded-ports > .error { margin: 0; }
 .about .pref { margin-top: 16px; }
 .about-status, .about > p { color: var(--ink-2); }
 .about-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 16px; }

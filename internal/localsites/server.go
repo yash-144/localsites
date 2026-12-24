@@ -21,7 +21,7 @@ import (
 )
 
 // APIVersion changes when the desktop app needs a newer launcher.
-const APIVersion = 6
+const APIVersion = 7
 
 func Serve(ctx context.Context, port int, suffix string) error {
 	ctx, shutdownLauncher := context.WithCancel(ctx)
@@ -144,6 +144,27 @@ func (l *Launcher) control(shutdown func()) http.Handler {
 			return
 		}
 		sendJSON(w, true)
+	})
+	mux.HandleFunc("GET /excluded-ports", func(w http.ResponseWriter, r *http.Request) {
+		ports, err := readExcludedPorts(l.db)
+		if err != nil {
+			jsonError(w, http.StatusInternalServerError, err)
+			return
+		}
+		sendJSON(w, ports)
+	})
+	mux.HandleFunc("PUT /excluded-ports", func(w http.ResponseWriter, r *http.Request) {
+		var ports []int
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512*1024)).Decode(&ports); err != nil || ports == nil {
+			jsonError(w, http.StatusBadRequest, errors.New("Enter a list of port numbers"))
+			return
+		}
+		saved, err := l.setExcludedPorts(ports)
+		if err != nil {
+			jsonError(w, http.StatusBadRequest, err)
+			return
+		}
+		sendJSON(w, saved)
 	})
 	mux.HandleFunc("POST /projects", func(w http.ResponseWriter, r *http.Request) {
 		var p Project

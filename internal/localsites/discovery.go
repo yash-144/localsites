@@ -37,8 +37,9 @@ type devListener struct {
 }
 
 type discovery struct {
-	scan sync.Mutex
-	last atomic.Pointer[serverSnapshot]
+	scan     sync.Mutex
+	last     atomic.Pointer[serverSnapshot]
+	excluded []int
 }
 
 type serverSnapshot struct {
@@ -57,7 +58,7 @@ func (d *discovery) refresh(port string, force bool) ([]DevServer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	started := time.Now()
-	servers, err := findDevServers(ctx, port)
+	servers, err := findDevServers(ctx, port, d.excluded)
 	if err == nil {
 		d.last.Store(&serverSnapshot{started: started, checked: time.Now(), servers: servers})
 	}
@@ -112,7 +113,7 @@ func loopbackAddress(host, port string, ipv6 bool) string {
 	return net.JoinHostPort(ip.String(), strconv.Itoa(number))
 }
 
-func findDevServers(ctx context.Context, launcherPort string) ([]DevServer, error) {
+func findDevServers(ctx context.Context, launcherPort string, excluded []int) ([]DevServer, error) {
 	listeners, err := systemDevListeners(ctx)
 	if err != nil {
 		return nil, err
@@ -124,7 +125,9 @@ func findDevServers(ctx context.Context, launcherPort string) ([]DevServer, erro
 	groups := make(map[listenerKey][]devListener)
 	for _, listener := range listeners {
 		_, port, err := net.SplitHostPort(listener.address)
-		if err == nil && port != launcherPort {
+		number, _ := strconv.Atoi(port)
+		_, excludedPort := slices.BinarySearch(excluded, number)
+		if err == nil && port != launcherPort && !excludedPort {
 			key := listenerKey{listener.pid, port}
 			groups[key] = append(groups[key], listener)
 		}

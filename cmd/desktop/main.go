@@ -34,6 +34,10 @@ func (a *App) Projects() ([]localsites.Site, error) { return a.client.List() }
 func (a *App) DevServers(refresh bool) ([]localsites.DevServer, error) {
 	return a.client.DevServers(refresh)
 }
+func (a *App) ExcludedPorts() ([]int, error) { return a.client.ExcludedPorts() }
+func (a *App) SetExcludedPorts(ports []int) ([]int, error) {
+	return a.client.SetExcludedPorts(ports)
+}
 func (a *App) ImportProject(project localsites.Project) (localsites.Site, error) {
 	return a.client.Import(project)
 }

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -43,7 +44,31 @@ func newLauncher(dir, suffix, port string) (*Launcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Launcher{db: db, dir: dir, suffix: suffix, port: port, runs: make(map[int64]*run), lastExit: make(map[int64]time.Time)}, nil
+	excluded, err := readExcludedPorts(db)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	l := &Launcher{db: db, dir: dir, suffix: suffix, port: port, runs: make(map[int64]*run), lastExit: make(map[int64]time.Time)}
+	l.discovery.excluded = excluded
+	return l, nil
+}
+
+func (l *Launcher) setExcludedPorts(ports []int) ([]int, error) {
+	ports = append([]int{}, ports...)
+	slices.Sort(ports)
+	ports = slices.Compact(ports)
+	if len(ports) > 0 && (ports[0] < 1 || ports[len(ports)-1] > 65535) {
+		return nil, errors.New("Enter port numbers from 1 to 65535")
+	}
+	l.discovery.scan.Lock()
+	defer l.discovery.scan.Unlock()
+	if err := saveExcludedPorts(l.db, ports); err != nil {
+		return nil, err
+	}
+	l.discovery.excluded = ports
+	l.discovery.last.Store(nil)
+	return ports, nil
 }
 
 func (l *Launcher) address(slug string) string {

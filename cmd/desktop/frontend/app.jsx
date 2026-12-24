@@ -513,7 +513,62 @@ function Move() {
 }
 
 /* ---------- settings ---------- */
-function Settings({ onBack, mac, usingStart, available, onSetUp, onTurnOff, onRestart, onUninstall, onAbout, notice }) {
+function ExcludedPorts({ onSave }) {
+  const [saved, setSaved] = useState(null)
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    let active = true
+    launcher().ExcludedPorts().then(ports => {
+      if (!active) return
+      const value = (ports || []).join(', ')
+      setSaved(value)
+      setDraft(value)
+    }, failure => { if (active) setError(text(failure)) })
+    return () => { active = false }
+  }, [])
+
+  async function save(event) {
+    event.preventDefault()
+    setError('')
+    setMessage('')
+    const values = draft.trim().split(/[\s,]+/).filter(Boolean)
+    const ports = values.map(Number)
+    if (values.some((value, index) => !/^\d+$/.test(value) || ports[index] < 1 || ports[index] > 65535)) {
+      setError('Enter port numbers from 1 to 65535.')
+      return
+    }
+    setBusy(true)
+    try {
+      const updated = await onSave(ports)
+      const value = updated.join(', ')
+      setSaved(value)
+      setDraft(value)
+      setMessage('Excluded ports saved.')
+    } catch (failure) {
+      setError(text(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <form className="pref excluded-ports" onSubmit={save}>
+    <div className="excluded-heading">
+      <label htmlFor="excluded-ports">Excluded ports</label>
+      <p id="excluded-note">Skip these ports during discovery. Separate ports with commas or spaces.</p>
+    </div>
+    <input className="box code" id="excluded-ports" autoComplete="off" spellCheck={false} aria-describedby="excluded-note" aria-invalid={!!error}
+      value={draft} disabled={saved === null || busy} placeholder="3000, 5173" onChange={event => { setDraft(event.target.value); setMessage(''); setError('') }} />
+    <button className="btn" type="submit" disabled={saved === null || busy || saved === draft}>{busy ? 'Saving…' : 'Save'}</button>
+    {error && <p className="error" role="alert">{error}</p>}
+    {message && <p className="hint" role="status">{message}</p>}
+  </form>
+}
+
+function Settings({ onBack, mac, usingStart, available, current, onExcludedPorts, onSetUp, onTurnOff, onRestart, onUninstall, onAbout, notice }) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [atLogin, setAtLogin] = useState(null)
@@ -557,6 +612,7 @@ function Settings({ onBack, mac, usingStart, available, onSetUp, onTurnOff, onRe
           setAtLogin(!atLogin)
         })} />
       </div>
+      {current && <ExcludedPorts onSave={onExcludedPorts} />}
       <div className="pref">
         <div><p>Launcher</p><p>Runs in the background when this window is closed. Restarting it stops running projects.</p></div>
         <button className="btn" disabled={Boolean(busy)} onClick={() => run('launcher', onRestart)}>{busy === 'launcher' ? 'Restarting' : 'Restart'}</button>
@@ -973,7 +1029,14 @@ function App() {
     move(() => { setSites([...sitesNow.current.filter(item => item.id !== next.id), next]); setView({ screen: 'project', id: next.id, tab: 'log' }) })
     if (usingStart) actions.open(next)
   }} />
-  else if (boot === 'ready' && view.screen === 'settings') screen = <Settings onBack={home} mac={mac} usingStart={usingStart} available={canSetUp} onSetUp={openSetup} onTurnOff={async () => { await launcher().TurnOffAddresses(); move(await waitForAddresses(false)) }} onRestart={restartLauncher} onUninstall={() => go({ screen: 'uninstall' })} onAbout={() => go({ screen: 'about' })} notice={notice} />
+  else if (boot === 'ready' && view.screen === 'settings') screen = <Settings onBack={home} mac={mac} usingStart={usingStart} available={canSetUp} current={current}
+    onExcludedPorts={async ports => {
+      const saved = await launcher().SetExcludedPorts(ports)
+      await scan.current
+      scanServers(true)
+      return saved || []
+    }}
+    onSetUp={openSetup} onTurnOff={async () => { await launcher().TurnOffAddresses(); move(await waitForAddresses(false)) }} onRestart={restartLauncher} onUninstall={() => go({ screen: 'uninstall' })} onAbout={() => go({ screen: 'about' })} notice={notice} />
   else if (boot === 'ready' && view.screen === 'about') screen = <About mac={mac} onBack={() => go({ screen: 'settings' })} />
   else screen = <Projects sites={sites} boot={boot} connection={connection} onRetry={() => { setBoot('starting'); setAttempt(count => count + 1) }}
     onImport={() => chooseImport()} onSettings={() => go({ screen: 'settings' })} actions={actions} notice={notice}

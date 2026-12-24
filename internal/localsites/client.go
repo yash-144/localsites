@@ -48,6 +48,21 @@ func (c *Client) StopDevServer(id string) error {
 	return c.request("POST", "/dev-servers/stop", id, &accepted)
 }
 
+func (c *Client) ExcludedPorts() ([]int, error) {
+	var ports []int
+	err := c.request("GET", "/excluded-ports", nil, &ports)
+	return ports, err
+}
+
+func (c *Client) SetExcludedPorts(ports []int) ([]int, error) {
+	if ports == nil {
+		ports = []int{}
+	}
+	var saved []int
+	err := c.request("PUT", "/excluded-ports", ports, &saved)
+	return saved, err
+}
+
 func (c *Client) Import(project Project) (Site, error) {
 	var site Site
 	err := c.request("POST", "/projects", project, &site)

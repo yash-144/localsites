@@ -76,6 +76,10 @@ func openRegistry(dir string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS excluded_ports (port INTEGER PRIMARY KEY CHECK (port BETWEEN 1 AND 65535))"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	// Registries from earlier versions don't have these columns.
 	for _, column := range []string{"start_ms", "opened"} {
 		var exists bool
@@ -89,6 +93,40 @@ func openRegistry(dir string) (*sql.DB, error) {
 		}
 	}
 	return db, nil
+}
+
+func readExcludedPorts(db *sql.DB) ([]int, error) {
+	rows, err := db.Query("SELECT port FROM excluded_ports ORDER BY port")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ports := []int{}
+	for rows.Next() {
+		var port int
+		if err := rows.Scan(&port); err != nil {
+			return nil, err
+		}
+		ports = append(ports, port)
+	}
+	return ports, rows.Err()
+}
+
+func saveExcludedPorts(db *sql.DB, ports []int) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("DELETE FROM excluded_ports"); err != nil {
+		return err
+	}
+	for _, port := range ports {
+		if _, err := tx.Exec("INSERT INTO excluded_ports(port) VALUES (?)", port); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 type rowScanner interface{ Scan(...any) error }

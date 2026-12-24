@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -76,6 +77,21 @@ func TestExternalDevServer(t *testing.T) {
 	}) {
 		t.Fatalf("did not discover the external server at %s", endpoint)
 	}
+	number, _ := strconv.Atoi(port)
+	if _, err := l.setExcludedPorts([]int{number}); err != nil {
+		t.Fatal(err)
+	}
+	servers, err = l.devServers(false)
+	if err != nil || slices.ContainsFunc(servers, func(server DevServer) bool { return server.URL == endpoint }) {
+		t.Fatalf("excluded port still appears in discovery: %s, %v", endpoint, err)
+	}
+	if _, err := l.setExcludedPorts(nil); err != nil {
+		t.Fatal(err)
+	}
+	servers, err = l.devServers(false)
+	if err != nil || !slices.ContainsFunc(servers, func(server DevServer) bool { return server.URL == endpoint }) {
+		t.Fatalf("server did not reappear after removing the exclusion: %s, %v", endpoint, err)
+	}
 	project, err := addProject(l.db, Project{Name: "External", Folder: folder, Command: "npm run dev", URL: endpoint})
 	if err != nil {
 		t.Fatal(err)
@@ -112,5 +128,32 @@ func TestExternalDevServer(t *testing.T) {
 	}
 	if site := l.site(project); site.State != "stopped" || site.External {
 		t.Fatalf("project did not return to stopped: %+v", site)
+	}
+}
+
+func TestExcludedPortsPersist(t *testing.T) {
+	dir := t.TempDir()
+	l, err := newLauncher(dir, "localhost", "17999")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []int{3000, 5173}
+	saved, err := l.setExcludedPorts([]int{5173, 3000, 5173})
+	if err != nil || !slices.Equal(saved, want) {
+		l.close()
+		t.Fatalf("unexpected saved ports: %v, %v", saved, err)
+	}
+	if _, err := l.setExcludedPorts([]int{65536}); err == nil {
+		l.close()
+		t.Fatal("accepted an invalid port")
+	}
+	l.close()
+	reopened, err := newLauncher(dir, "localhost", "17999")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.close()
+	if !slices.Equal(reopened.discovery.excluded, want) {
+		t.Fatalf("unexpected ports after reopening: %v", reopened.discovery.excluded)
 	}
 }
