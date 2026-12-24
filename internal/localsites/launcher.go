@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -19,13 +20,15 @@ import (
 )
 
 type Launcher struct {
-	db     *sql.DB
-	dir    string
-	suffix string
-	port   string
-	mu     sync.Mutex
-	runs   map[int64]*run
-	closed bool
+	db        *sql.DB
+	dir       string
+	suffix    string
+	port      string
+	mu        sync.Mutex
+	runs      map[int64]*run
+	lastExit  map[int64]time.Time
+	closed    bool
+	discovery discovery
 }
 
 type run struct {
@@ -41,7 +44,31 @@ func newLauncher(dir, suffix, port string) (*Launcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Launcher{db: db, dir: dir, suffix: suffix, port: port, runs: make(map[int64]*run)}, nil
+	excluded, err := readExcludedPorts(db)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	l := &Launcher{db: db, dir: dir, suffix: suffix, port: port, runs: make(map[int64]*run), lastExit: make(map[int64]time.Time)}
+	l.discovery.excluded = excluded
+	return l, nil
+}
+
+func (l *Launcher) setExcludedPorts(ports []int) ([]int, error) {
+	ports = append([]int{}, ports...)
+	slices.Sort(ports)
+	ports = slices.Compact(ports)
+	if len(ports) > 0 && (ports[0] < 1 || ports[len(ports)-1] > 65535) {
+		return nil, errors.New("Enter port numbers from 1 to 65535")
+	}
+	l.discovery.scan.Lock()
+	defer l.discovery.scan.Unlock()
+	if err := saveExcludedPorts(l.db, ports); err != nil {
+		return nil, err
+	}
+	l.discovery.excluded = ports
+	l.discovery.last.Store(nil)
+	return ports, nil
 }
 
 func (l *Launcher) address(slug string) string {
@@ -59,7 +86,14 @@ func (l *Launcher) site(p Project) Site {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := Site{Project: p, Address: l.address(p.Slug), State: "stopped"}
-	if r := l.runs[p.ID]; r != nil {
+	r := l.runs[p.ID]
+	if r == nil || r.cmd == nil && r.state != "stopping" {
+		if server := l.discovery.runningServer(p, l.lastExit[p.ID]); server.URL != "" {
+			s.State, s.External, s.ExternalID = "running", true, server.ID
+			return s
+		}
+	}
+	if r != nil {
 		s.State = r.state
 		s.Message = r.message
 		if r.state == "starting" || r.state == "running" {
@@ -138,6 +172,7 @@ func (l *Launcher) remove(id int64) error {
 		return err
 	}
 	delete(l.runs, id)
+	delete(l.lastExit, id)
 	// SQLite can reuse the id, so a later project must not inherit this log.
 	_ = os.Remove(l.logPath(id))
 	return nil
@@ -182,6 +217,10 @@ func (l *Launcher) start(id int64) error {
 	connection, err := net.DialTimeout("tcp", endpoint.Host, 300*time.Millisecond)
 	if err == nil {
 		connection.Close()
+		_, scanErr := l.discovery.refresh(l.port, true)
+		if scanErr == nil && l.discovery.runningServer(p, l.lastExit[p.ID]).URL != "" {
+			return nil
+		}
 		return l.failedStart(p.ID, "Port "+endpoint.Port()+" is already in use.")
 	}
 	if !portFree(err) {
@@ -222,6 +261,50 @@ func (l *Launcher) start(id int64) error {
 	}
 	go l.observe(p, r, began)
 	return nil
+}
+
+func (l *Launcher) devServers(refresh bool) ([]DevServer, error) {
+	servers, err := l.discovery.refresh(l.port, refresh)
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	external := make([]DevServer, 0, len(servers))
+	for _, server := range servers {
+		if !l.managesDevProcess(server.pid) {
+			external = append(external, server)
+		}
+	}
+	return external, nil
+}
+
+// The caller holds l.mu so a managed run cannot change during the check.
+func (l *Launcher) managesDevProcess(pid int) bool {
+	for _, r := range l.runs {
+		if r.cmd != nil && managedDevProcess(pid, r.cmd.Process.Pid) {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *Launcher) stopExternalServer(id string) error {
+	if id == "" {
+		return errors.New("Choose a running dev server")
+	}
+	servers, err := l.discovery.refresh(l.port, true)
+	if err != nil {
+		return errors.New("Couldn’t verify that the dev server is still running")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, server := range servers {
+		if server.ID == id && !l.managesDevProcess(server.pid) {
+			return stopDevProcess(server.pid, server.started)
+		}
+	}
+	return errors.New("This external dev server has already stopped or restarted")
 }
 
 func (l *Launcher) failedStart(id int64, message string) error {
@@ -287,6 +370,7 @@ func (l *Launcher) recordExit(id int64, r *run) {
 	}
 	if !processGroupAlive(r.cmd.Process.Pid) {
 		r.cmd = nil
+		l.lastExit[id] = time.Now()
 	}
 	switch r.state {
 	case "starting":
@@ -308,6 +392,9 @@ func (l *Launcher) stopRun(ctx context.Context, id int64, force bool) error {
 		return errors.New("The project is already stopping")
 	}
 	if r == nil || r.cmd == nil || !processGroupAlive(r.cmd.Process.Pid) {
+		if r != nil && r.cmd != nil {
+			l.lastExit[id] = time.Now()
+		}
 		delete(l.runs, id)
 		l.mu.Unlock()
 		return nil
@@ -328,6 +415,7 @@ func (l *Launcher) stopRun(ctx context.Context, id int64, force bool) error {
 		r.state, r.message = "failed", "Some project processes didn't stop."
 		return errors.New(r.message)
 	}
+	l.lastExit[id] = time.Now()
 	delete(l.runs, id)
 	return nil
 }

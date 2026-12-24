@@ -33,6 +33,36 @@ func (c *Client) List() ([]Site, error) {
 	return sites, err
 }
 
+func (c *Client) DevServers(refresh bool) ([]DevServer, error) {
+	path := "/dev-servers"
+	if refresh {
+		path += "?refresh=1"
+	}
+	var servers []DevServer
+	err := c.request("GET", path, nil, &servers)
+	return servers, err
+}
+
+func (c *Client) StopDevServer(id string) error {
+	var accepted bool
+	return c.request("POST", "/dev-servers/stop", id, &accepted)
+}
+
+func (c *Client) ExcludedPorts() ([]int, error) {
+	var ports []int
+	err := c.request("GET", "/excluded-ports", nil, &ports)
+	return ports, err
+}
+
+func (c *Client) SetExcludedPorts(ports []int) ([]int, error) {
+	if ports == nil {
+		ports = []int{}
+	}
+	var saved []int
+	err := c.request("PUT", "/excluded-ports", ports, &saved)
+	return saved, err
+}
+
 func (c *Client) Import(project Project) (Site, error) {
 	var site Site
 	err := c.request("POST", "/projects", project, &site)

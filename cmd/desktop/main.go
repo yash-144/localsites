@@ -31,6 +31,13 @@ type App struct {
 }
 
 func (a *App) Projects() ([]localsites.Site, error) { return a.client.List() }
+func (a *App) DevServers(refresh bool) ([]localsites.DevServer, error) {
+	return a.client.DevServers(refresh)
+}
+func (a *App) ExcludedPorts() ([]int, error) { return a.client.ExcludedPorts() }
+func (a *App) SetExcludedPorts(ports []int) ([]int, error) {
+	return a.client.SetExcludedPorts(ports)
+}
 func (a *App) ImportProject(project localsites.Project) (localsites.Site, error) {
 	return a.client.Import(project)
 }
@@ -173,6 +180,43 @@ func (a *App) OpenSite(id int64) error {
 		}
 	}
 	return nil
+}
+
+func (a *App) OpenDevServer(address string) error {
+	servers, err := a.client.DevServers(false)
+	if err != nil {
+		return err
+	}
+	for _, server := range servers {
+		if server.URL == address {
+			runtime.BrowserOpenURL(a.ctx, address)
+			return nil
+		}
+	}
+	return errors.New("This dev server is no longer running")
+}
+
+func (a *App) StopDevServer(id string) (bool, error) {
+	servers, err := a.client.DevServers(false)
+	if err != nil {
+		return false, err
+	}
+	for _, server := range servers {
+		if id == "" || server.ID != id {
+			continue
+		}
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Stop external dev server?",
+			Message: "Stop " + server.URL + "? This also stops any other sites served by the same process.",
+			Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No",
+		})
+		if err != nil || answer != "Yes" {
+			return false, err
+		}
+		err = a.client.StopDevServer(id)
+		return err == nil, err
+	}
+	return false, errors.New("This dev server is no longer running")
 }
 
 // Appearance is system, light or dark.
