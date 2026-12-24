@@ -43,6 +43,11 @@ func (c *Client) DevServers(refresh bool) ([]DevServer, error) {
 	return servers, err
 }
 
+func (c *Client) StopDevServer(id string) error {
+	var accepted bool
+	return c.request("POST", "/dev-servers/stop", id, &accepted)
+}
+
 func (c *Client) Import(project Project) (Site, error) {
 	var site Site
 	err := c.request("POST", "/projects", project, &site)

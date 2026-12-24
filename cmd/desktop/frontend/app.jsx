@@ -152,7 +152,7 @@ function Row({ site, actions }) {
   </li>
 }
 
-function Discovery({ servers, loading, error, reloading, onReload, onAdd, onOpen, busy, searching }) {
+function Discovery({ servers, loading, error, reloading, onReload, onAdd, onOpen, onStop, stopping, busy, searching }) {
   return <section className="discovery" aria-label="Discovered dev servers">
     <div className="discovery-heading">
       <h2>Discovered dev servers</h2>
@@ -167,13 +167,16 @@ function Discovery({ servers, loading, error, reloading, onReload, onAdd, onOpen
         <button type="button" className={server.folder ? 'link discovery-url' : 'link discovery-name'} onClick={() => onOpen(server)} aria-label={`Open ${hostAndPort(server.url)}`}>{hostAndPort(server.url)}</button>
         <span className="discovery-path" title={server.folder}>{server.folder ? tidy(server.folder) : 'Project folder unknown'}</span>
       </div>
-      <button type="button" className={server.folder && server.command && !server.review ? 'btn main' : 'btn'} disabled={busy === server.url}
-        onClick={() => onAdd(server)}>{!server.folder ? 'Choose folder' : server.command && !server.review ? 'Add project' : 'Review project'}</button>
+      <div className="discovery-actions">
+        {server.id && <button type="button" className="btn" aria-label={`Stop server at ${hostAndPort(server.url)}`} disabled={stopping === server.id} onClick={() => onStop(server.id)}>Stop</button>}
+        <button type="button" className={server.folder && server.command && !server.review ? 'btn main' : 'btn'} disabled={busy === server.url}
+          onClick={() => onAdd(server)}>{!server.folder ? 'Choose folder' : server.command && !server.review ? 'Add project' : 'Review project'}</button>
+      </div>
     </li>)}</ul> : !error && <p className="lead">{loading ? 'Scanning for dev servers…' : searching ? 'No discovered servers match.' : 'No new dev servers found.'}</p>}
   </section>
 }
 
-function Projects({ sites, discovered, reloading, scanError, onReload, onAdd, onOpenServer, adding, added, boot, connection, onRetry, onImport, onSettings, actions, notice }) {
+function Projects({ sites, discovered, reloading, scanError, onReload, onAdd, onOpenServer, onStopServer, stopping, adding, added, boot, connection, onRetry, onImport, onSettings, actions, notice }) {
   const [query, setQuery] = useState(null)
   const input = useRef(null)
   const q = (query || '').trim().toLowerCase()
@@ -224,7 +227,7 @@ function Projects({ sites, discovered, reloading, scanError, onReload, onAdd, on
     <Field tone={tone}>
       {on.length > 0 && <ul>{on.map(site => <Row key={site.id} site={site} actions={actions} />)}</ul>}
       {(discovered !== undefined) && <Discovery servers={servers} loading={discovered === null} error={scanError} reloading={reloading}
-        onReload={onReload} onAdd={onAdd} onOpen={onOpenServer} busy={adding} searching={!!q} />}
+        onReload={onReload} onAdd={onAdd} onOpen={onOpenServer} onStop={onStopServer} stopping={stopping} busy={adding} searching={!!q} />}
       {discovered === undefined && !on.length && <p className="quiet">Nothing running</p>}
     </Field>
     {(sites.length > 0 || discovered !== undefined) && <div className="sheet">{off.length > 0 && <ul>{off.map(site => <Row key={site.id} site={site} actions={actions} />)}</ul>}</div>}
@@ -347,6 +350,7 @@ function Project({ site, tab, onTab, onBack, canEdit, onSite, onRemove, actions,
       <div className="deeds">
         {site.state === 'running' && <button className="btn main" onClick={() => actions.open(site)}>Open</button>}
         {isOn(site) && !site.external && <button className="btn" disabled={site.state === 'stopping'} onClick={() => actions.stop(site)}>Stop</button>}
+        {site.externalId && <button className="btn" disabled={actions.stopping === site.externalId} onClick={() => actions.stopExternal(site.externalId)}>Stop server</button>}
         {missing && <button className="btn main" disabled={!canEdit} onClick={() => actions.locate(site)}>Locate folder</button>}
         {!missing && site.state === 'failed' && <button className="btn main" onClick={() => actions.start(site)}>Try again</button>}
         {site.state === 'stopped' && <button className="btn main" onClick={() => actions.start(site)}>Start</button>}
@@ -658,6 +662,7 @@ function App() {
   const [reloading, setReloading] = useState(false)
   const [scanError, setScanError] = useState('')
   const [adding, setAdding] = useState('')
+  const [stopping, setStopping] = useState('')
   const [added, setAdded] = useState(null)
   const scan = useRef(null)
   const manualScan = useRef(false)
@@ -831,7 +836,23 @@ function App() {
     }
   }
 
+  async function stopExternal(id) {
+    if (stopping) return
+    setStopping(id)
+    try {
+      if (await launcher().StopDevServer(id)) {
+        toast('Stop requested')
+        await scanServers(true)
+      }
+    } catch (failure) {
+      toast(text(failure))
+    } finally {
+      setStopping('')
+    }
+  }
+
   const actions = {
+    stopExternal, stopping,
     show: item => go({ screen: 'project', id: item.id, tab: 'log' }),
     open: item => launcher().OpenSite(item.id).catch(failure => toast(text(failure))),
     // Browsers search for a .start name until they've visited it once. Opening a
@@ -959,7 +980,7 @@ function App() {
     discovered={current ? servers?.filter(server => !server.folder || !sites.some(item => sameFolder(item.folder, server.folder, mac))) ?? null : undefined}
     onReload={() => scanServers(true)} reloading={reloading} scanError={scanError}
     onOpenServer={server => launcher().OpenDevServer(server.url).catch(failure => toast(text(failure)))}
-    onAdd={importServer} adding={adding} added={added} />
+    onStopServer={stopExternal} stopping={stopping} onAdd={importServer} adding={adding} added={added} />
 
   return <>
     {screen}

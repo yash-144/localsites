@@ -168,6 +168,7 @@ ul + .discovery { border-top: 1px solid color-mix(in srgb, var(--fi) 17%, transp
 .discovery-heading h2 { font-weight: 650; }
 .discovery .lead { margin-top: 4px; }
 .discovery-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 8px 0; animation: dev-server-enter .2s ease-out both; }
+.discovery-actions { display: flex; gap: 8px; }
 .discovery-identity { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-width: 0; }
 .discovery-name { font-size: 18px; font-weight: 550; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .discovery-url { color: var(--fi2); font: 12px/20px var(--mono); overflow-wrap: anywhere; }

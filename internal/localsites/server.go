@@ -21,7 +21,7 @@ import (
 )
 
 // APIVersion changes when the desktop app needs a newer launcher.
-const APIVersion = 5
+const APIVersion = 6
 
 func Serve(ctx context.Context, port int, suffix string) error {
 	ctx, shutdownLauncher := context.WithCancel(ctx)
@@ -126,12 +126,24 @@ func (l *Launcher) control(shutdown func()) http.Handler {
 		sendJSON(w, sites)
 	})
 	mux.HandleFunc("GET /dev-servers", func(w http.ResponseWriter, r *http.Request) {
-		servers, err := l.discovery.refresh(l.port, r.URL.Query().Get("refresh") == "1")
+		servers, err := l.devServers(r.URL.Query().Get("refresh") == "1")
 		if err != nil {
 			jsonError(w, http.StatusServiceUnavailable, errors.New("Couldn’t discover local dev servers"))
 			return
 		}
 		sendJSON(w, servers)
+	})
+	mux.HandleFunc("POST /dev-servers/stop", func(w http.ResponseWriter, r *http.Request) {
+		var id string
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&id); err != nil {
+			jsonError(w, http.StatusBadRequest, errors.New("Invalid dev server"))
+			return
+		}
+		if err := l.stopExternalServer(id); err != nil {
+			jsonError(w, http.StatusConflict, err)
+			return
+		}
+		sendJSON(w, true)
 	})
 	mux.HandleFunc("POST /projects", func(w http.ResponseWriter, r *http.Request) {
 		var p Project
@@ -315,7 +327,7 @@ func (l *Launcher) browser(w http.ResponseWriter, r *http.Request) {
 	target := site.URL
 	if site.External {
 		l.mu.Lock()
-		target = l.discovery.runningURL(p, l.lastExit[p.ID])
+		target = l.discovery.runningServer(p, l.lastExit[p.ID]).URL
 		l.mu.Unlock()
 		if target == "" {
 			page.Tone, page.Message, page.Retry = "rest", "The external server stopped. Try again to start this project.", true

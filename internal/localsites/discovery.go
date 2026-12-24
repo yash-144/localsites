@@ -17,6 +17,7 @@ import (
 )
 
 type DevServer struct {
+	ID      string `json:"id,omitempty"`
 	Name    string `json:"name"`
 	Folder  string `json:"folder,omitempty"`
 	Command string `json:"command,omitempty"`
@@ -24,6 +25,8 @@ type DevServer struct {
 	Review  bool   `json:"review,omitempty"`
 
 	alternates []string
+	pid        int
+	started    int64
 }
 
 type devListener struct {
@@ -61,27 +64,28 @@ func (d *discovery) refresh(port string, force bool) ([]DevServer, error) {
 	return servers, err
 }
 
-func (d *discovery) runningURL(p Project, since time.Time) string {
+func (d *discovery) runningServer(p Project, since time.Time) DevServer {
 	last := d.last.Load()
 	if last == nil || last.started.Before(since) || time.Since(last.checked) > 12*time.Second {
-		return ""
+		return DevServer{}
 	}
 	endpoint, err := projectURL(p.URL)
 	if err != nil {
-		return ""
+		return DevServer{}
 	}
 	for _, server := range last.servers {
 		if server.Folder == "" || !sameProjectFolder(p.Folder, server.Folder) {
 			continue
 		}
 		if endpoint.Hostname() == "localhost" && strings.HasSuffix(server.URL, ":"+endpoint.Port()) {
-			return server.URL
+			return server
 		}
 		if address := strings.TrimSuffix(p.URL, "/"); address == server.URL || slices.Contains(server.alternates, address) {
-			return address
+			server.URL = address
+			return server
 		}
 	}
-	return ""
+	return DevServer{}
 }
 
 func sameProjectFolder(a, b string) bool {
@@ -170,7 +174,7 @@ func findDevServers(ctx context.Context, launcherPort string) ([]DevServer, erro
 func probeDevServer(ctx context.Context, client *http.Client, group []devListener) DevServer {
 	slices.SortFunc(group, func(a, b devListener) int { return strings.Compare(a.address, b.address) })
 	first := group[0]
-	server := DevServer{Name: first.process, Folder: first.folder}
+	server := DevServer{Name: first.process, Folder: first.folder, pid: first.pid, started: devProcessStart(first.pid)}
 	seen := make(map[string]bool)
 	for _, listener := range group {
 		address := "http://" + listener.address
@@ -200,6 +204,9 @@ func probeDevServer(ctx context.Context, client *http.Client, group []devListene
 		if expected, err := projectURL(startup.URL); err == nil {
 			server.Review = !strings.HasSuffix(server.URL, ":"+expected.Port())
 		}
+	}
+	if server.URL != "" && server.started != 0 {
+		server.ID = strconv.Itoa(server.pid) + ":" + strconv.FormatInt(server.started, 10) + ":" + server.URL
 	}
 	return server
 }

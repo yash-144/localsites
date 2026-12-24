@@ -62,9 +62,13 @@ func (l *Launcher) site(p Project) Site {
 	defer l.mu.Unlock()
 	s := Site{Project: p, Address: l.address(p.Slug), State: "stopped"}
 	r := l.runs[p.ID]
-	if (r == nil || r.cmd == nil && r.state != "stopping") && l.discovery.runningURL(p, l.lastExit[p.ID]) != "" {
-		s.State, s.External = "running", true
-	} else if r != nil {
+	if r == nil || r.cmd == nil && r.state != "stopping" {
+		if server := l.discovery.runningServer(p, l.lastExit[p.ID]); server.URL != "" {
+			s.State, s.External, s.ExternalID = "running", true, server.ID
+			return s
+		}
+	}
+	if r != nil {
 		s.State = r.state
 		s.Message = r.message
 		if r.state == "starting" || r.state == "running" {
@@ -189,7 +193,7 @@ func (l *Launcher) start(id int64) error {
 	if err == nil {
 		connection.Close()
 		_, scanErr := l.discovery.refresh(l.port, true)
-		if scanErr == nil && l.discovery.runningURL(p, l.lastExit[p.ID]) != "" {
+		if scanErr == nil && l.discovery.runningServer(p, l.lastExit[p.ID]).URL != "" {
 			return nil
 		}
 		return l.failedStart(p.ID, "Port "+endpoint.Port()+" is already in use.")
@@ -232,6 +236,50 @@ func (l *Launcher) start(id int64) error {
 	}
 	go l.observe(p, r, began)
 	return nil
+}
+
+func (l *Launcher) devServers(refresh bool) ([]DevServer, error) {
+	servers, err := l.discovery.refresh(l.port, refresh)
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	external := make([]DevServer, 0, len(servers))
+	for _, server := range servers {
+		if !l.managesDevProcess(server.pid) {
+			external = append(external, server)
+		}
+	}
+	return external, nil
+}
+
+// The caller holds l.mu so a managed run cannot change during the check.
+func (l *Launcher) managesDevProcess(pid int) bool {
+	for _, r := range l.runs {
+		if r.cmd != nil && managedDevProcess(pid, r.cmd.Process.Pid) {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *Launcher) stopExternalServer(id string) error {
+	if id == "" {
+		return errors.New("Choose a running dev server")
+	}
+	servers, err := l.discovery.refresh(l.port, true)
+	if err != nil {
+		return errors.New("Couldn’t verify that the dev server is still running")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, server := range servers {
+		if server.ID == id && !l.managesDevProcess(server.pid) {
+			return stopDevProcess(server.pid, server.started)
+		}
+	}
+	return errors.New("This external dev server has already stopped or restarted")
 }
 
 func (l *Launcher) failedStart(id int64, message string) error {

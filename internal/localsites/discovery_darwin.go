@@ -4,11 +4,34 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
+
+func devProcessStart(pid int) int64 {
+	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || info.Proc.P_pid != int32(pid) || info.Eproc.Ucred.Uid != uint32(os.Geteuid()) {
+		return 0
+	}
+	return info.Proc.P_starttime.Nano()
+}
+
+func stopDevProcess(pid int, started int64) error {
+	if started == 0 || devProcessStart(pid) != started {
+		return errors.New("This dev server has already stopped or restarted")
+	}
+	return unix.Kill(pid, unix.SIGTERM)
+}
+
+func managedDevProcess(pid, owner int) bool {
+	group, err := unix.Getpgid(pid)
+	return err == nil && group == owner
+}
 
 func lsofFields(ctx context.Context, args ...string) ([]string, error) {
 	output, err := exec.CommandContext(ctx, "/usr/sbin/lsof", args...).Output()

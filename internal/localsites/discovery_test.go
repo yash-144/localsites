@@ -83,7 +83,7 @@ func TestExternalDevServer(t *testing.T) {
 	if site := l.site(project); site.State != "running" || !site.External {
 		t.Fatalf("imported project is not marked as external: %+v", site)
 	}
-	if wrong := (Project{Folder: t.TempDir(), URL: endpoint}); l.discovery.runningURL(wrong, time.Time{}) != "" {
+	if wrong := (Project{Folder: t.TempDir(), URL: endpoint}); l.discovery.runningServer(wrong, time.Time{}).URL != "" {
 		t.Fatal("matched an unrelated project using the same port")
 	}
 	response := httptest.NewRecorder()
@@ -99,8 +99,14 @@ func TestExternalDevServer(t *testing.T) {
 	if response.Code != http.StatusFound {
 		t.Fatal("stopping through Local Sites ended the external server")
 	}
-	cancel()
-	<-done
+	if err := l.stopExternalServer(l.site(project).ExternalID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("external server did not stop")
+	}
 	if _, err := l.discovery.refresh(l.port, true); err != nil {
 		t.Fatal(err)
 	}

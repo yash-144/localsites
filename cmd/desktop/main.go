@@ -192,6 +192,29 @@ func (a *App) OpenDevServer(address string) error {
 	return errors.New("This dev server is no longer running")
 }
 
+func (a *App) StopDevServer(id string) (bool, error) {
+	servers, err := a.client.DevServers(false)
+	if err != nil {
+		return false, err
+	}
+	for _, server := range servers {
+		if id == "" || server.ID != id {
+			continue
+		}
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Stop external dev server?",
+			Message: "Stop " + server.URL + "? This also stops any other sites served by the same process.",
+			Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No",
+		})
+		if err != nil || answer != "Yes" {
+			return false, err
+		}
+		err = a.client.StopDevServer(id)
+		return err == nil, err
+	}
+	return false, errors.New("This dev server is no longer running")
+}
+
 // Appearance is system, light or dark.
 func (a *App) Appearance() string { return localsites.Appearance() }
 

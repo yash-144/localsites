@@ -3,6 +3,7 @@ package localsites
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -10,9 +11,58 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+func processStart(process windows.Handle) int64 {
+	var created, exit, kernel, user windows.Filetime
+	if err := windows.GetProcessTimes(process, &created, &exit, &kernel, &user); err != nil {
+		return 0
+	}
+	return created.Nanoseconds()
+}
+
+func devProcessStart(pid int) int64 {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseHandle(process)
+	return processStart(process)
+}
+
+func stopDevProcess(pid int, started int64) error {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE, false, uint32(pid))
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(process)
+	if started == 0 || processStart(process) != started {
+		return errors.New("This dev server has already stopped or restarted")
+	}
+	return windows.TerminateProcess(process, 1)
+}
+
+var isProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
+
+func managedDevProcess(pid, owner int) bool {
+	jobs.Lock()
+	defer jobs.Unlock()
+	job := jobs.byPID[owner]
+	if job == 0 {
+		return false
+	}
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(process)
+	var inJob uint32
+	ok, _, _ := isProcessInJob.Call(uintptr(process), uintptr(job), uintptr(unsafe.Pointer(&inJob)))
+	return ok != 0 && inJob != 0
+}
 
 func systemDevListeners(ctx context.Context) ([]devListener, error) {
 	system, err := windows.GetSystemDirectory()
