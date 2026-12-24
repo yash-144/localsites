@@ -1,0 +1,5 @@
+I built Local Sites so I can start a dev server from my browser’s address bar.
+
+Import a project once. Next time, type its name (like radio.start) and hit Enter.
+
+Mac + Windows beta → https://localsites.yashgoel.tech
